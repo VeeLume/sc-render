@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use sc_extract::{AssetSource, Datacore, Guid, LocaleMap, RecordCollection};
 use sc_items::Items;
 use sc_items_ship_components::{PerDamageType, ShipComponents};
+use sc_items_visuals::Visuals;
 use sc_render::{InteriorBrush, NodePart, ShipScene};
 use sc_vehicles::{
     ComponentHealths, Condition, DamageRules, Defense, GeometryPaths, HullGeometry, Interior,
@@ -218,14 +219,25 @@ impl Hangar {
     }
 
     /// The hull read and its hit model set up, once per ship.
-    fn prepared(&self, source: &AssetSource, guid: &Guid) -> Result<Arc<Prepared>> {
+    fn prepared(
+        &self,
+        source: &AssetSource,
+        guid: &Guid,
+        visuals: &Visuals,
+    ) -> Result<Arc<Prepared>> {
         if let Some(p) = self.prepared.lock().unwrap().get(guid) {
             return Ok(p.clone());
         }
         let ship = self.vehicle(guid)?;
-        let geometry =
-            HullGeometry::read(source, ship, &ship.stock, &self.vehicles, &self.paths)
-                .ok_or_else(|| Error::Catalog(format!("{guid}: hull geometry unreadable")))?;
+        let geometry = HullGeometry::read(
+            source,
+            ship,
+            &ship.stock,
+            &self.vehicles,
+            visuals,
+            &self.paths,
+        )
+        .ok_or_else(|| Error::Catalog(format!("{guid}: hull geometry unreadable")))?;
         let raycaster = Raycaster::new(&geometry.collision);
         let defense = Defense::compute(ship, &ship.stock, &self.vehicles, &self.components);
         let p = Arc::new(Prepared {
@@ -243,10 +255,11 @@ impl Hangar {
         source: &AssetSource,
         guid: &Guid,
         items: &Items,
+        visuals: &Visuals,
         label: impl Fn(&Guid) -> String,
     ) -> Result<(Vec<NodePart>, Vec<HullPart>, Vec<ShipComponent>)> {
         let ship = self.vehicle(guid)?;
-        let p = self.prepared(source, guid)?;
+        let p = self.prepared(source, guid, visuals)?;
         let node_parts = p
             .geometry
             .node_parts
@@ -355,11 +368,12 @@ impl Hangar {
         source: &AssetSource,
         guid: &Guid,
         items: &Items,
+        visuals: &Visuals,
         spec: &ShotSpec,
         label: impl Fn(&Guid) -> String,
     ) -> Result<ShotResult> {
         let ship = self.vehicle(guid)?;
-        let p = self.prepared(source, guid)?;
+        let p = self.prepared(source, guid, visuals)?;
         let w = self
             .weapons
             .iter()
@@ -418,11 +432,12 @@ impl Hangar {
         source: &AssetSource,
         guid: &Guid,
         items: &Items,
+        visuals: &Visuals,
         index: u32,
         samples: u32,
     ) -> Result<Vec<ExposureDirection>> {
         let ship = self.vehicle(guid)?;
-        let p = self.prepared(source, guid)?;
+        let p = self.prepared(source, guid, visuals)?;
         Ok(self
             .target(ship, &p, items)
             .exposure(index as usize, samples.clamp(16, 20_000) as usize)

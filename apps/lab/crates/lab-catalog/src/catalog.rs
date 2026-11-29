@@ -195,7 +195,9 @@ impl Catalog {
         let guid = parse_guid(guid)?;
         let (node_parts, parts, components) =
             self.hangar
-                .overlays(assets.source(), &guid, &self.items, |g| self.label(g))?;
+                .overlays(assets.source(), &guid, &self.items, &self.visuals, |g| {
+                    self.label(g)
+                })?;
         let label = self.hangar.label(&guid, |g| self.record(g));
         let mut scene = ShipScene::new(&scene, label, |g| self.record(g));
         scene.node_parts = node_parts;
@@ -215,8 +217,14 @@ impl Catalog {
     /// One shot at a ship's stock loadout.
     pub fn ship_hit(&self, assets: &Assets, guid: &str, spec: &ShotSpec) -> Result<ShotResult> {
         let guid = parse_guid(guid)?;
-        self.hangar
-            .hit(assets.source(), &guid, &self.items, spec, |g| self.label(g))
+        self.hangar.hit(
+            assets.source(),
+            &guid,
+            &self.items,
+            &self.visuals,
+            spec,
+            |g| self.label(g),
+        )
     }
 
     /// Attack directions on one of a ship's components, shallowest first.
@@ -228,8 +236,14 @@ impl Catalog {
         samples: u32,
     ) -> Result<Vec<ExposureDirection>> {
         let guid = parse_guid(guid)?;
-        self.hangar
-            .exposure(assets.source(), &guid, &self.items, component, samples)
+        self.hangar.exposure(
+            assets.source(),
+            &guid,
+            &self.items,
+            &self.visuals,
+            component,
+            samples,
+        )
     }
 
     /// Every item with a recipe, by label then record name.
