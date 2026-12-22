@@ -44,6 +44,8 @@ pub struct ScenePart {
     pub skeleton: Option<String>,
     pub attachments: Vec<SceneAttachment>,
     pub palette: Option<[ScenePaletteEntry; 3]>,
+    /// The palette's logo, when it has one.
+    pub palette_decal: Option<ScenePaletteDecal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +82,19 @@ pub struct ScenePaletteEntry {
     pub tint: [u8; 3],
     pub spec: [u8; 3],
     pub gloss: u8,
+}
+
+/// A palette's logo and the colours of its three parts, which also recolour
+/// the stencils of materials that ask for the palette's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ScenePaletteDecal {
+    /// A stencil texture: one part each in red, green and blue. Drawn where
+    /// a material names `$TintPaletteDecal`; empty when the palette has only
+    /// colours.
+    pub texture: String,
+    /// sRGB bytes; `None` where the palette leaves a colour out.
+    pub colors: [Option<[u8; 3]>; 3],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,6 +236,7 @@ impl ScenePart {
                 })
                 .collect(),
             palette: part.palette.as_ref().map(palette_entries),
+            palette_decal: part.palette.as_ref().and_then(palette_decal),
             record,
         }
     }
@@ -248,5 +264,13 @@ fn palette_entries(p: &Palette) -> [ScenePaletteEntry; 3] {
         tint: e.tint,
         spec: e.spec,
         gloss: e.glossiness,
+    })
+}
+
+fn palette_decal(p: &Palette) -> Option<ScenePaletteDecal> {
+    let any = !p.decal_texture.is_empty() || p.decal_colors.iter().any(Option::is_some);
+    any.then(|| ScenePaletteDecal {
+        texture: p.decal_texture.clone(),
+        colors: p.decal_colors,
     })
 }

@@ -53,31 +53,43 @@
 //                  scaled by Opacity. DecalDiffuseOpacity scales the colour
 //                  alone: below 1 the decal is mostly relief and shine
 //                  (`reliefBlending`). Alpha above AlphaGlowCutoff is glow.
-//                  - Stencil (STENCIL_MAP, no sheet): TexSlot7's R, G, B are
-//                    the coverage of StencilDiffuseColor, 2 and 3 (inferred
-//                    from the maps: black background, opaque alpha).
+//                  - Stencil (STENCIL_MAP): alone or over the sheet, see
+//                    `readStencil`; `$TintPaletteDecal` is the palette's logo
+//                    in the palette's logo colours.
 //                  - Relief only (parallax, none of TexSlot5-8): TexSlot1 is a
 //                    light grey relief sheet that multiplies the surface below.
 //                  - Not drawn: `$RenderToTexture` (the game's live UI) and
-//                    `$TintPaletteDecal` (the palette's logo, not in the scene
-//                    data yet), and decals without a picture.
-//                  Tint modes, wear, breakup and parallax are not modelled.
+//                    decals without a picture.
+//                  Tint modes, wear of the sheet and parallax are not modelled.
 //   HardSurface    Ship hulls and panels: a Primary MatLayer, packed like
 //                  LayerBlend's below (palette included, but without the
-//                  submaterial's Diffuse), and a Wear layer under it. Rules
-//                  from StarBreaker's shader reading:
+//                  submaterial's Diffuse), with a Wear layer under it and a
+//                  Secondary layer beside it. Rules from the game's own
+//                  shader source:
 //                  - Wear shows by WearBlendBase minus 0.95 x vertex alpha
 //                    (VERTCOLORS), through the primary layer's TexSlot8 mask.
-//                    Base 0, most materials, shows none: a new ship.
+//                    Base 0, most materials, shows none: a new ship. Without
+//                    WEAR_LAYER the primary wears itself (`ownWearColours`).
+//                  - Secondary: a height (its TexSlot8, raised by wear and
+//                    SecondaryLayerHeightBias) against the primary's flat 1;
+//                    the higher one shows. It takes no palette colours.
+//                  - Stencil: flat colours on the primary layer only, under
+//                    the wear; as a sticker also its own F0 and gloss.
+//                  - IRIDESCENCE: TexSlot10, read by the angle between view
+//                    and surface, tints the F0.
 //                  - A layer's TexSlot6 specular map multiplies its F0 with
 //                    USE_SPECULAR_MAPS, else its average does.
 //                  - Its TexSlot7 detail map (USE_DETAIL_MAPS) scales colour
 //                    and gloss by 1 + (2v - 1) x strength and adds its normal.
-//                  - Material: TexSlot1 macro AO on colour and F0, TexSlot3
-//                    macro normal whose gloss multiplies the layers', both
-//                    by MacroTiling.
-//                  Secondary layers, stencils, iridescence, emission and
-//                  parallax are not modelled.
+//                  - Material: vertex blue (VERTCOLORS) and TexSlot1 macro AO
+//                    on colour and F0, TexSlot3 macro normal whose gloss
+//                    multiplies the layers', both by MacroTiling.
+//                  - Not drawn: stencils and macro maps on the second UV set
+//                    (UseUV2ForStencil, USE_UV2_FOR_MACRO_MAPS), which the
+//                    models do not carry. With more maps than samplers,
+//                    specular, detail and breakup maps go first.
+//                  Paint primer, retroreflection, emission and parallax are
+//                  not modelled.
 //   LayerBlend_V2  Up to four MatLayers BaseLayer1-4 (each a `Layer` .mtl with
 //                  TexSlot1 diffuse, TexSlot2 ddna). The rules below follow
 //                  the game's own G-buffer shader (read from the local Vulkan
@@ -249,10 +261,126 @@ async function familyMaterial(lib: Library, s: SubMaterialInfo, palette?: Palett
 	if (s.shader === 'GlassPBR') return glass(lib, s);
 	if (s.shader === 'Organic') return organic(lib, s);
 	if (s.shader === 'HairPBR') return hair(lib, s, look);
-	if (s.shader === 'MeshDecal') return meshDecal(lib, s);
+	if (s.shader === 'MeshDecal') return meshDecal(lib, s, palette);
 	if (s.shader === 'HardSurface' && s.layers.length) return hardSurface(lib, s, palette);
 	return illum(lib, s);
 }
+
+/** A material's stencil: up to three flat colours laid on a surface. */
+interface Stencil {
+	map: THREE.Texture;
+	defines: string[];
+	uniforms: Record<string, THREE.IUniform>;
+}
+
+/** Texture samplers a material may still use, counted down as they are taken. */
+interface Room {
+	left: number;
+}
+
+/** Load an optional texture if a sampler is left for it. */
+async function ifRoom(lib: Library, room: Room, file: string | undefined): Promise<THREE.Texture | null> {
+	if (!file || file.startsWith('$') || room.left < 1) return null;
+	const tex = await lib.texture(file, 'color');
+	if (tex) room.left--;
+	return tex;
+}
+
+/**
+ * STENCIL_MAP of HardSurface and MeshDecal: TexSlot7 (one colour each in R, G
+ * and B), TexSlot8 breakup, TexSlot9 edge wear. The stencil's own sampler is
+ * the caller's to reserve. `null` when there is no picture, or when it lies on
+ * the second UV set, which the models do not carry.
+ */
+async function loadStencil(lib: Library, s: SubMaterialInfo, palette: Palette | undefined, room: Room): Promise<Stencil | null> {
+	if (!s.features.includes('STENCIL_MAP')) return null;
+	const param = (k: string) => s.params.find(([key]) => key.toLowerCase() === k.toLowerCase())?.[1];
+	const num = (k: string, fallback: number) => {
+		const v = Number(param(k) ?? fallback);
+		return Number.isFinite(v) ? v : fallback;
+	};
+	const rgb = (k: string, fallback: number) => {
+		const v = (param(k) ?? '').split(',').map(Number);
+		return v.length >= 3 && v.every(Number.isFinite) ? color([v[0], v[1], v[2]]) : new THREE.Color(fallback, fallback, fallback);
+	};
+	if (num('UseUV2ForStencil', 0) > 0) return null;
+	const named = slot(s, 'TexSlot7')?.file;
+	const logo = named?.toLowerCase().startsWith('$tintpalettedecal') ?? false;
+	const file = logo ? palette?.decal?.texture : named;
+	const map = file && !file.startsWith('$') ? await lib.texture(file, 'color') : null;
+	if (!map) return null;
+
+	const colours = ['StencilDiffuseColor', 'StencilDiffuseColor2', 'StencilDiffuseColor3'].map((k) => rgb(k, 1));
+	const override = num('StencilTintOverride', 0);
+	colours.forEach((c, i) => {
+		const own = logo || override === 2 ? palette?.decal?.colors[i] : override === 1 ? palette?.entries[i]?.tint : undefined;
+		if (own) c.copy(srgb(own));
+	});
+	const sticker = s.features.includes('STENCIL_AS_STICKER');
+	const breakup = await ifRoom(lib, room, slot(s, 'TexSlot8')?.file);
+	const edge = sticker && num('WearBlendBase', 0) > 0 ? await ifRoom(lib, room, slot(s, 'TexSlot9')?.file) : null;
+	return {
+		map,
+		defines: ['SC_STENCIL', sticker ? 'SC_STICKER' : '', breakup ? 'SC_BREAKUP' : '', edge ? 'SC_EDGE_WEAR' : ''].filter(Boolean),
+		uniforms: {
+			uStencilMap: { value: map },
+			uStencilBreakup: { value: breakup },
+			uStencilEdge: { value: edge },
+			uStencilColour: { value: colours },
+			uStencilF0: { value: ['StencilSpecularColor', 'StencilSpecularColor2', 'StencilSpecularColor3'].map((k) => rgb(k, 0.04)) },
+			// Tiling of the map, the breakup and the edge wear.
+			uStencilTile: { value: new THREE.Vector3(num('StencilTiling', 1), num('StencilBreakupTiling', 10), num('StencilEdgeWearTiling', 10)) },
+			// Opacity, glossiness, edge wear strength.
+			uStencilLook: { value: new THREE.Vector3(num('StencilOpacity', 1), num('StencilGlossiness', 0.5), num('StencilEdgeWearStrength', 0.05)) },
+			// How much the breakup changes colour and gloss.
+			uStencilBreak: { value: new THREE.Vector2(num('StencilDiffuseBreakup', 0.5), num('StencilGlossBreakup', 0.5)) }
+		}
+	};
+}
+
+/** `readStencil`: the stencil at a point, colour, F0 and gloss multiplied by its alpha. */
+const STENCIL_GLSL = `
+#ifdef SC_STENCIL
+uniform sampler2D uStencilMap;
+#ifdef SC_BREAKUP
+uniform sampler2D uStencilBreakup;
+#endif
+#ifdef SC_EDGE_WEAR
+uniform sampler2D uStencilEdge;
+#endif
+uniform vec3 uStencilColour[ 3 ], uStencilF0[ 3 ], uStencilTile, uStencilLook;
+uniform vec2 uStencilBreak;
+struct StencilValues {
+	vec3 color;
+	vec3 f0;
+	float gloss;
+	float alpha;
+};
+StencilValues readStencil( vec2 uv, float wear ) {
+	vec3 d = texture2D( uStencilMap, uv * uStencilTile.x ).rgb;
+	vec3 width = max( fwidth( d ), 1e-4 );
+	vec3 breakup = vec3( 0.5, 0.5, 1.0 );
+	#ifdef SC_BREAKUP
+	breakup = texture2D( uStencilBreakup, uv * uStencilTile.y ).rgb;
+	#endif
+	#ifdef SC_EDGE_WEAR
+	float worn = clamp( wear - texture2D( uStencilEdge, uv * uStencilTile.z ).r, 0.0, 1.0 ) * uStencilLook.z;
+	d = min( d, max( max( d.r, d.g ), d.b ) - worn );
+	#endif
+	vec3 a = clamp( ( d - 0.5 ) / width + 0.5, 0.0, 1.0 );
+	float kept = clamp( breakup.b * wear + 1.0 - wear, 0.0, 1.0 );
+	a *= max( kept - wear * 0.5, 0.0 ) / ( 1.0 - wear * 0.5 );
+	a.y *= 1.0 - a.x;
+	a.z *= 1.0 - a.x - a.y;
+	a *= uStencilLook.x;
+	StencilValues v;
+	v.alpha = a.x + a.y + a.z;
+	v.color = ( uStencilColour[ 0 ] * a.x + uStencilColour[ 1 ] * a.y + uStencilColour[ 2 ] * a.z ) * ( 1.0 + ( breakup.r * 2.0 - 1.0 ) * uStencilBreak.x );
+	v.f0 = uStencilF0[ 0 ] * a.x + uStencilF0[ 1 ] * a.y + uStencilF0[ 2 ] * a.z;
+	v.gloss = uStencilLook.y * v.alpha * ( 1.0 + ( breakup.g * 2.0 - 1.0 ) * uStencilBreak.y );
+	return v;
+}
+#endif`;
 
 /** Blend `m` over the surface it lies on. */
 function overlay(m: THREE.Material) {
@@ -327,7 +455,7 @@ gl_FragColor = vec4( mix( shine * diffuseColor.a, gl_FragColor.rgb, colourAlpha 
 }
 
 /** `null` when the picture is one we do not have (see the file's header). */
-async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Material | null> {
+async function meshDecal(lib: Library, s: SubMaterialInfo, palette?: Palette): Promise<THREE.Material | null> {
 	const has = (feature: string) => s.features.includes(feature);
 	/** A slot's file; `$RenderToTexture` and `$TintPaletteDecal` are not files. */
 	const file = (name: string) => {
@@ -339,37 +467,31 @@ async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Materi
 		const v = Number(param(k) ?? fallback);
 		return Number.isFinite(v) ? v : fallback;
 	};
-	const rgb = (k: string) => {
-		const v = (param(k) ?? '').split(',').map(Number);
-		return v.length === 3 && v.every(Number.isFinite) ? color(v as [number, number, number]) : new THREE.Color(1, 1, 1);
-	};
 
 	const sheetFile = file('TexSlot1');
-	const stencilFile = !sheetFile && has('STENCIL_MAP') ? file('TexSlot7') : undefined;
-	const picture = sheetFile ?? stencilFile;
-	const map = picture ? await lib.texture(picture, 'color') : null;
+	const sheet = sheetFile ? await lib.texture(sheetFile, 'color') : null;
+	const stencil = await loadStencil(lib, s, palette, { left: 2 });
+	const map = sheet ?? stencil?.map;
 	if (!map) return null;
 
 	const vertexColour = has('VERTCOLORS');
 	const relief =
-		!!sheetFile &&
+		!!sheet &&
 		has('PARALLAX_OCCLUSION_MAPPING') &&
 		!has('STENCIL_MAP') &&
 		!['TexSlot5', 'TexSlot6', 'TexSlot7', 'TexSlot8'].some((n) => slot(s, n));
 	const blended = !has('DISABLE_ALPHA_BLEND');
-	const defines = [stencilFile ? 'SC_STENCIL' : '', vertexColour ? 'SC_VERTEX_COLOUR' : '', blended ? 'SC_BLEND' : '', relief ? 'SC_RELIEF' : ''].filter(Boolean);
+	const defines = [sheet ? 'SC_SHEET' : '', ...(stencil?.defines ?? []), vertexColour ? 'SC_VERTEX_COLOUR' : '', blended ? 'SC_BLEND' : '', relief ? 'SC_RELIEF' : ''].filter(Boolean);
 
 	const uniforms = {
-		uOpacity: { value: s.opacity * (stencilFile ? num('StencilOpacity', 1) : 1) },
+		uOpacity: { value: s.opacity },
 		uAlphaRef: { value: s.alpha_test },
 		uFalloff: { value: num('DecalFalloff', 1) },
 		uAlphaMul: { value: num('DecalAlphaMultiplier', 1) },
 		uGlowCutoff: { value: num('AlphaGlowCutoff', 0) },
 		uColourOpacity: { value: num('DecalDiffuseOpacity', 1) },
-		uStencilTile: { value: num('StencilTiling', 1) || 1 },
-		uStencil1: { value: rgb('StencilDiffuseColor') },
-		uStencil2: { value: rgb('StencilDiffuseColor2') },
-		uStencil3: { value: rgb('StencilDiffuseColor3') }
+		uDecalWear: { value: sheet ? num('WearBlendBase', 0) : 0 },
+		...stencil?.uniforms
 	};
 	/** Sets the decal's colour and opacity; the same for both materials below. */
 	const patch = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -381,34 +503,38 @@ async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Materi
 			.replace(
 				'#include <common>',
 				`#include <common>
-${defines.map((d) => `#define ${d}\n`).join('')}uniform float uOpacity, uAlphaRef, uFalloff, uAlphaMul, uGlowCutoff, uColourOpacity, uStencilTile;
-uniform vec3 uStencil1, uStencil2, uStencil3;
-varying vec4 vScColor;${SHAPED_ALPHA_GLSL}`
+${defines.map((d) => `#define ${d}\n`).join('')}uniform float uOpacity, uAlphaRef, uFalloff, uAlphaMul, uGlowCutoff, uColourOpacity, uDecalWear;
+varying vec4 vScColor;${SHAPED_ALPHA_GLSL}${STENCIL_GLSL}`
 			)
 			.replace(
 				'#include <map_fragment>',
-				`#ifdef SC_STENCIL
-vec3 mask = texture2D( map, vMapUv * uStencilTile ).rgb;
-float decalAlpha = max( max( mask.r, mask.g ), mask.b );
-diffuseColor.rgb = ( mask.r * uStencil1 + mask.g * uStencil2 + mask.b * uStencil3 ) / max( mask.r + mask.g + mask.b, 1e-4 );
-#else
+				`float decalAlpha = 0.0;
+#ifdef SC_SHEET
 vec4 sheet = texture2D( map, vMapUv );
-float decalAlpha = sheet.a;
+decalAlpha = sheet.a;
 diffuseColor.rgb *= sheet.rgb;
-#endif
 #ifdef SC_VERTEX_COLOUR
 decalAlpha *= vScColor.a;
 diffuseColor.rgb *= vScColor.rgb;
 #endif
-#ifndef SC_STENCIL
 // Above the cutoff the sheet's alpha is glow, not coverage.
 if ( uGlowCutoff > 0.0 ) decalAlpha = min( decalAlpha / uGlowCutoff, 1.0 );
 decalAlpha = shapedAlpha( decalAlpha, uAlphaMul, uFalloff );
 #endif
+#ifdef SC_STENCIL
+StencilValues stencil = readStencil( vMapUv, uDecalWear );
+#ifdef SC_SHEET
+diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - stencil.alpha ) + stencil.color;
+decalAlpha = decalAlpha * ( 1.0 - stencil.alpha ) + stencil.alpha;
+#else
+diffuseColor.rgb = stencil.color;
+decalAlpha = stencil.alpha;
+#endif
+#endif
 if ( decalAlpha < uAlphaRef ) discard;
 #ifdef SC_BLEND
 diffuseColor.a = decalAlpha * uOpacity;
-#ifndef SC_ENGRAVED
+#if defined( SC_SHEET ) && ! defined( SC_ENGRAVED )
 diffuseColor.a *= uColourOpacity;
 #endif
 #else
@@ -445,7 +571,7 @@ diffuseColor = vec4( mix( vec3( 1.0 ), diffuseColor.rgb, diffuseColor.a ), 1.0 )
 		m.normalMap = await lib.texture(nrm, 'normal');
 		if (hasGloss(nrm)) m.roughnessMap = await lib.texture(nrm, 'gloss');
 	}
-	const engraved = blended && !!m.normalMap && uniforms.uColourOpacity.value < 1;
+	const engraved = blended && !!sheet && !!m.normalMap && uniforms.uColourOpacity.value < 1;
 	if (engraved) defines.push('SC_ENGRAVED');
 	const specFile = file('TexSlot2');
 	const specMap = specFile ? await lib.texture(specFile, 'color') : null;
@@ -464,9 +590,22 @@ diffuseColor = vec4( mix( vec3( 1.0 ), diffuseColor.rgb, diffuseColor.a ), 1.0 )
 		shader.fragmentShader = withF0(
 			shader.fragmentShader
 				.replace('#include <common>', `#include <common>\nuniform float uGlossMul;\nuniform vec3 uF0;${specMap ? '\nuniform sampler2D uSpecMap;' : ''}`)
-				.replace('#include <roughnessmap_fragment>', `float roughnessFactor = 1.0 - ${gloss};`)
+				.replace(
+					'#include <roughnessmap_fragment>',
+					`vec3 decalF0 = ${specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'};
+float roughnessFactor = 1.0 - ${gloss};
+#ifdef SC_STICKER
+#ifdef SC_SHEET
+decalF0 = decalF0 * ( 1.0 - stencil.alpha ) + stencil.f0;
+roughnessFactor = 1.0 - ( ( 1.0 - roughnessFactor ) * ( 1.0 - stencil.alpha ) + stencil.gloss );
+#else
+decalF0 = stencil.f0;
+roughnessFactor = 1.0 - stencil.gloss;
+#endif
+#endif`
+				)
 				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
-			specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'
+			'decalF0'
 		);
 		if (engraved) shader.fragmentShader = withRelief(shader.fragmentShader, 'uColourOpacity');
 	};
@@ -981,7 +1120,7 @@ async function resolveLayer(lib: Library, l: LayerInfo | undefined, palette?: Pa
 	if (!sub) return { ...fallback, color: color(l.tint) };
 	const diffSlot = slot(sub, 'TexSlot1');
 	const nrmSlot = slot(sub, 'TexSlot2');
-	const entry = l.palette_tint >= 1 && l.palette_tint <= 3 ? palette?.[l.palette_tint - 1] : undefined;
+	const entry = l.palette_tint >= 1 && l.palette_tint <= 3 ? palette?.entries[l.palette_tint - 1] : undefined;
 	const tints = tintTargets(sub);
 	const tint = color(l.tint);
 	const layerColor = color(sub.diffuse);
@@ -1018,6 +1157,7 @@ async function meanBrightness(lib: Library, file: string): Promise<number> {
 interface SurfaceLayer extends ResolvedLayer {
 	/** Sampled specular map; without one its average is already in `f0`. */
 	spec: THREE.Texture | null;
+	specMean: number;
 	/** R colour, G and A normal, B gloss, each neutral at 0.5. */
 	detail: THREE.Texture | null;
 	detailTiling: number;
@@ -1025,7 +1165,7 @@ interface SurfaceLayer extends ResolvedLayer {
 	detailAmount: THREE.Vector3;
 }
 
-async function surfaceLayer(lib: Library, s: SubMaterialInfo, l: LayerInfo, palette?: Palette): Promise<SurfaceLayer> {
+async function surfaceLayer(lib: Library, s: SubMaterialInfo, l: LayerInfo, room: Room, palette?: Palette): Promise<SurfaceLayer> {
 	// Without the submaterial: this shader never reads its Diffuse, which is
 	// a near-black leftover on most hulls.
 	const base = await resolveLayer(lib, l, palette);
@@ -1033,47 +1173,97 @@ async function surfaceLayer(lib: Library, s: SubMaterialInfo, l: LayerInfo, pale
 		const v = Number(base.sub?.params.find(([key]) => key === k)?.[1] ?? fallback);
 		return Number.isFinite(v) ? v : fallback;
 	};
-	const specFile = base.sub && !base.paletteF0 ? slot(base.sub, 'TexSlot6')?.file : undefined;
-	const spec = specFile && s.features.includes('USE_SPECULAR_MAPS') ? await lib.texture(specFile, 'color') : null;
-	if (specFile && !spec) base.f0.multiplyScalar(await meanBrightness(lib, specFile));
+	const specFile = base.sub ? slot(base.sub, 'TexSlot6')?.file : undefined;
+	const sampled = s.features.includes('USE_SPECULAR_MAPS');
+	const spec = sampled ? await ifRoom(lib, room, specFile) : null;
+	// The average stands in for the map in the layer's own colours only.
+	const specMean = specFile && !spec ? await meanBrightness(lib, specFile) : 1;
+	if (sampled || !base.paletteF0) base.f0.multiplyScalar(specMean);
 	const detailTiling = num('DetailTiling', 1);
 	const detailFile = base.sub && s.features.includes('USE_DETAIL_MAPS') && detailTiling > 0 ? slot(base.sub, 'TexSlot7')?.file : undefined;
 	return {
 		...base,
 		spec,
-		detail: detailFile ? await lib.texture(detailFile, 'color') : null,
+		specMean,
+		detail: await ifRoom(lib, room, detailFile),
 		detailTiling,
 		detailAmount: new THREE.Vector3(num('DetailDiffuse', 0.5), num('DetailBump', 0.5), num('DetailGloss', 0.5))
 	};
 }
 
-/** Samplers, of the 13 there are (see `layerBlend`): 4 per layer, the wear mask, macro AO and macro normal. */
+/** A layer's surface where it is worn (WearDiffuseColor x WearTint, WearSpecularColor, WearGlossiness x WearGloss). */
+function ownWearColours(sub: SubMaterialInfo, l: LayerInfo, layer: SurfaceLayer): SurfaceLayer {
+	const rgb = (k: string, fallback: number) => {
+		const v = (sub.params.find(([key]) => key === k)?.[1] ?? '').split(',').map(Number);
+		return v.length >= 3 && v.every(Number.isFinite) ? color([v[0], v[1], v[2]]) : new THREE.Color(fallback, fallback, fallback);
+	};
+	const gloss = Number(sub.params.find(([key]) => key === 'WearGlossiness')?.[1] ?? 0.1);
+	return {
+		...layer,
+		color: rgb('WearDiffuseColor', 1).multiply(color(l.wear_tint)),
+		f0: rgb('WearSpecularColor', 0.04).multiplyScalar(layer.specMean),
+		gloss: Math.min(1, (Number.isFinite(gloss) ? gloss : 0.1) * l.wear_gloss)
+	};
+}
+
+/** Whether every texel has red equal to green: a one-channel map, decoded as grey. */
+function isGrey(tex: THREE.Texture | null): boolean {
+	const px = (tex?.mipmaps as unknown as { data: Uint8Array }[] | undefined)?.[0]?.data ?? (tex?.image as { data?: Uint8Array } | undefined)?.data;
+	if (!px) return false;
+	for (let i = 0; i < px.length; i += 4) if (px[i] !== px[i + 1]) return false;
+	return true;
+}
+
 async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette): Promise<THREE.Material> {
+	const has = (feature: string) => s.features.includes(feature);
 	const param = (list: SubMaterialInfo | undefined, k: string, fallback: number) => {
 		const v = Number(list?.params.find(([key]) => key === k)?.[1] ?? fallback);
 		return Number.isFinite(v) ? v : fallback;
 	};
-	const primary = await surfaceLayer(lib, s, s.layers.find((l) => l.name === 'Primary') ?? s.layers[0], palette);
-
+	const layer = (name: string) => s.layers.find((l) => l.name === name);
+	const primaryInfo = layer('Primary') ?? s.layers[0];
 	const wearBase = param(s, 'WearBlendBase', 0);
-	const wearInfo = s.features.includes('WEAR_LAYER') && wearBase > 0 ? s.layers.find((l) => l.name === 'Wear') : undefined;
-	const maskFile = wearInfo && primary.sub ? slot(primary.sub, 'TexSlot8')?.file : undefined;
+	const wearInfo = has('WEAR_LAYER') && wearBase > 0 ? layer('Wear') : undefined;
+	const secondInfo = has('SECONDARY_LAYER') ? layer('Secondary') : undefined;
+	// Large maps on the second UV set, which the models do not carry.
+	const ownUv = !has('USE_UV2_FOR_MACRO_MAPS');
+	const aoFile = ownUv && has('MACRO_AO_MAP') ? slot(s, 'TexSlot1')?.file : undefined;
+	const macroSlot = ownUv ? slot(s, 'TexSlot3') : undefined;
+	const macroFile = macroSlot && isNormal(macroSlot.file) ? macroSlot.file : undefined;
+	const gradientFile = has('IRIDESCENCE') ? slot(s, 'TexSlot10')?.file : undefined;
+
+	// Of the 13 samplers there are (see `layerBlend`), what gives the surface
+	// its look comes first; specular, detail and breakup maps share the rest.
+	const reserved = [true, true, wearBase > 0, wearInfo, wearInfo, secondInfo, secondInfo, secondInfo, aoFile, macroFile, gradientFile, has('STENCIL_MAP')];
+	const room: Room = { left: 13 - reserved.filter(Boolean).length };
+	const primary = await surfaceLayer(lib, s, primaryInfo, room, palette);
+	const stencil = await loadStencil(lib, s, palette, room);
+
+	const maskFile = wearBase > 0 && primary.sub ? slot(primary.sub, 'TexSlot8')?.file : undefined;
 	const mask = maskFile ? await lib.texture(maskFile, 'color') : null;
-	const wear = wearInfo && mask ? await surfaceLayer(lib, s, wearInfo, palette) : null;
+	const wearLayer = wearInfo && mask ? await surfaceLayer(lib, s, wearInfo, room, palette) : null;
+	// Without a wear layer the primary wears itself: its own textures in the
+	// layer's wear colours.
+	const ownWear = mask && !has('WEAR_LAYER') && primary.sub ? ownWearColours(primary.sub, primaryInfo, primary) : null;
+	const wear = wearLayer ?? ownWear;
 	// Paint (2, 3) shows wear only past its primer, cloth (4) past a quarter.
 	const model = param(primary.sub, 'ShadingModel', 0);
 	const wearStart = model === 2 || model === 3 ? 0.5 : model === 4 ? 0.25 : 0;
 
-	const aoFile = s.features.includes('MACRO_AO_MAP') ? slot(s, 'TexSlot1')?.file : undefined;
+	// The second layer never takes palette colours.
+	const second = secondInfo ? await surfaceLayer(lib, s, secondInfo, room) : null;
+	const heightFile = second?.sub ? slot(second.sub, 'TexSlot8')?.file : undefined;
+	const height = heightFile ? await lib.texture(heightFile, 'color') : null;
+
 	const ao = aoFile ? await lib.texture(aoFile, 'color') : null;
-	const macroSlot = slot(s, 'TexSlot3');
-	const macro = macroSlot && isNormal(macroSlot.file) ? await lib.texture(macroSlot.file, 'normal_gloss') : null;
+	const macro = macroFile ? await lib.texture(macroFile, 'normal_gloss') : null;
+	const gradient = gradientFile ? await lib.texture(gradientFile, 'color') : null;
 
 	const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
 	Object.assign(m, { defaultAttributeValues: { scColor: [1, 1, 1, 1] } });
 	m.map = primary.diff ?? WHITE;
 	m.normalMap = primary.normalGloss ?? FLAT_GLOSS;
-	const layers = wear ? [primary, wear] : [primary];
+	const layers = [primary, wear, second].filter((l) => l !== null);
 	if (layers.some((l) => l.model.x > 0)) {
 		m.sheen = 1;
 		m.sheenRoughness = 0.6;
@@ -1092,18 +1282,25 @@ async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette):
 		primary.spec ? 'SC_SPEC0' : '',
 		primary.detail ? 'SC_DETAIL0' : '',
 		wear ? 'SC_WEAR' : '',
-		wear?.spec ? 'SC_SPEC1' : '',
-		wear?.detail ? 'SC_DETAIL1' : '',
-		s.features.includes('VERTCOLORS') ? 'SC_VERTEX_WEAR' : '',
+		ownWear ? 'SC_OWN_WEAR' : '',
+		wearLayer?.spec ? 'SC_SPEC1' : '',
+		wearLayer?.detail ? 'SC_DETAIL1' : '',
+		second ? 'SC_SECOND' : '',
+		second?.spec ? 'SC_SPEC2' : '',
+		second?.detail ? 'SC_DETAIL2' : '',
+		param(s, 'WearMasksSecondaryLayer', 0) > 0 ? 'SC_WEAR_MASKS_SECOND' : '',
+		...(stencil?.defines ?? []),
+		gradient ? 'SC_IRIDESCENCE' : '',
+		has('VERTCOLORS') ? 'SC_VERTEX_WEAR' : '',
 		ao ? 'SC_AO' : '',
 		macro ? 'SC_MACRO' : '',
-		macro && macroSlot && hasGloss(macroSlot.file) ? 'SC_MACRO_GLOSS' : ''
+		macro && macroFile && hasGloss(macroFile) ? 'SC_MACRO_GLOSS' : ''
 	].filter(Boolean);
 	m.customProgramCacheKey = () => `hardSurface-${defines.join('-')}`;
 	m.onBeforeCompile = (shader) => {
 		Object.assign(shader.uniforms, {
 			...Object.fromEntries(
-				layers.flatMap((l, i) => [
+				[primary, wear, second].flatMap((l, i) => l === null ? [] : [
 					[`uColor${i}`, { value: l.color }],
 					[`uF0${i}`, { value: l.f0 }],
 					[`uGloss${i}`, { value: l.gloss }],
@@ -1115,8 +1312,25 @@ async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette):
 					[`uDetailAmount${i}`, { value: l.detailAmount }]
 				])
 			),
+			...stencil?.uniforms,
 			uWearDiff: { value: wear?.diff ?? WHITE },
 			uWearNG: { value: wear?.normalGloss ?? FLAT_GLOSS },
+			uSecondDiff: { value: second?.diff ?? WHITE },
+			uSecondNG: { value: second?.normalGloss ?? FLAT_GLOSS },
+			uSecondHeight: { value: height ?? WHITE },
+			// Height bias, softness of the primary and the second layer, whether
+			// the height map holds a spread in green.
+			uSecond: {
+				value: new THREE.Vector4(
+					param(s, 'SecondaryLayerHeightBias', 0),
+					param(primary.sub, 'WearDirtBlendFalloff', 0.5),
+					param(second?.sub, 'WearDirtBlendFalloff', 0.5),
+					height && !isGrey(height) ? 1 : 0
+				)
+			},
+			uIridescence: { value: gradient },
+			// Frequency along U and V, strength.
+			uIridescent: { value: new THREE.Vector3(param(s, 'IridescenceThicknessU', 1), param(s, 'IridescenceThicknessV', 1), param(s, 'IridescenceStrength', 1)) },
 			uWearMask: { value: mask },
 			// Amount, softness, start.
 			uWear: { value: new THREE.Vector3(wearBase, param(primary.sub, 'WearDirtBlendFalloff', 0.5), wearStart) },
@@ -1125,8 +1339,8 @@ async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette):
 			uMacroTile: { value: param(s, 'MacroTiling', 1) || 1 }
 		});
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\nvarying float vWearGuard;')
-			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvWearGuard = scColor.a;');
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\n// Alpha: guards from wear. Blue: ambient occlusion.\nvarying vec2 vScVertex;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvScVertex = scColor.ab;');
 		const layerUniforms = (i: number) => `uniform vec3 uColor${i}, uF0${i}, uDetailAmount${i};
 uniform float uGloss${i}, uTile${i}, uDetailTile${i};
 uniform vec2 uModel${i};
@@ -1154,8 +1368,10 @@ addDetail( ${v}, texture2D( uDetail${i}, uv${i} * uDetailTile${i} ), uDetailAmou
 ${defines.map((d) => `#define ${d}\n`).join('')}${layerUniforms(0)}
 #ifdef SC_WEAR
 ${layerUniforms(1)}
-uniform sampler2D uWearDiff, uWearNG, uWearMask;
-uniform vec3 uWear;
+#ifndef SC_OWN_WEAR
+uniform sampler2D uWearDiff, uWearNG;
+#endif
+uniform sampler2D uWearMask;
 // The game's CalcBlendAlpha: how much of the wear layer shows where the
 // primary layer's mask is \`mask\`, for a wear \`amount\`.
 float wearAlpha( float mask, float amount, float softness ) {
@@ -1166,6 +1382,20 @@ float wearAlpha( float mask, float amount, float softness ) {
 	return 1.0 - inAlpha * outAlpha;
 }
 #endif
+#ifdef SC_SECOND
+${layerUniforms(2)}
+uniform sampler2D uSecondDiff, uSecondNG, uSecondHeight;
+uniform vec4 uSecond;
+// How far a height range, middle and half width, reaches above \`level\`.
+float weightAbove( vec2 range, float level ) {
+	float beyond = max( range.x + range.y - max( range.x - range.y, level ), 0.0 );
+	return beyond * clamp( beyond / ( 2.0 * range.y ), 0.0, 1.0 );
+}
+#endif
+#ifdef SC_IRIDESCENCE
+uniform sampler2D uIridescence;
+uniform vec3 uIridescent;
+#endif${STENCIL_GLSL}
 #ifdef SC_AO
 uniform sampler2D uMacroAO;
 #endif
@@ -1173,7 +1403,8 @@ uniform sampler2D uMacroAO;
 uniform sampler2D uMacroNG;
 #endif
 uniform float uMacroTile;
-varying float vWearGuard;
+varying vec2 vScVertex;
+uniform vec3 uWear;
 struct SurfaceValues {
 	vec3 color;
 	vec3 f0;
@@ -1198,19 +1429,65 @@ surf = first;
 #ifdef USE_ALPHATEST
 diffuseColor.a *= diff0.a;
 #endif
-#ifdef SC_WEAR
 float wearAmount = uWear.x;
 #ifdef SC_VERTEX_WEAR
-wearAmount -= vWearGuard * 0.95;
+wearAmount -= vScVertex.x * 0.95;
 #endif
-float worn = wearAlpha( texture2D( uWearMask, uv0 ).r, clamp( wearAmount, 0.0, 1.0 ), uWear.y );
+wearAmount = clamp( wearAmount, 0.0, 1.0 );
+float worn = 0.0;
+#ifdef SC_STENCIL
+StencilValues stencil = readStencil( vMapUv, wearAmount );
+surf.color = surf.color * ( 1.0 - stencil.alpha ) + stencil.color;
+#ifdef SC_STICKER
+surf.f0 = surf.f0 * ( 1.0 - stencil.alpha ) + stencil.f0;
+surf.gloss = surf.gloss * ( 1.0 - stencil.alpha ) + stencil.gloss;
+#endif
+#endif
+#ifdef SC_WEAR
+worn = wearAlpha( texture2D( uWearMask, uv0 ).r, wearAmount, uWear.y );
 worn = clamp( ( worn - uWear.z ) / ( 1.0 - uWear.z ), 0.0, 1.0 );
+#ifdef SC_OWN_WEAR
+SurfaceValues under = SurfaceValues( diff0.rgb * uColor1, uF01, ng0.b * uGloss1, ng0.rg * 2.0 - 1.0, uModel1 );
+#ifdef SC_SPEC0
+under.f0 *= texture2D( uSpec0, uv0 ).rgb;
+#endif
+#ifdef SC_DETAIL0
+addDetail( under, texture2D( uDetail0, uv0 * uDetailTile0 ), uDetailAmount0 );
+#endif
+#else
 ${readLayer(1, 'under', 'uWearDiff', 'uWearNG')}
+#endif
 surf.color = mix( surf.color, under.color, worn );
 surf.f0 = mix( surf.f0, under.f0, worn );
 surf.gloss = mix( surf.gloss, under.gloss, worn );
 surf.normal = mix( surf.normal, under.normal, worn );
 surf.model = mix( surf.model, under.model, worn );
+#endif
+#ifdef SC_SECOND
+{
+	${readLayer(2, 'over', 'uSecondDiff', 'uSecondNG')}
+	float raise = wearAmount + uSecond.x;
+	#ifdef SC_WEAR_MASKS_SECOND
+	raise *= worn;
+	#endif
+	// Each layer is a height with a spread; the higher one shows.
+	vec2 high = texture2D( uSecondHeight, uv2 ).rg;
+	float spread = min( high.g * 0.5 * uSecond.w + 0.25 * uSecond.z, min( high.r, 1.0 - high.r ) );
+	vec2 firstRange = vec2( 1.0, max( 0.25 * uSecond.y, 0.001 ) );
+	vec2 overRange = vec2( high.r + raise, max( spread, 0.001 ) );
+	float level = max( firstRange.x - firstRange.y, overRange.x - overRange.y );
+	float overWeight = weightAbove( overRange, level );
+	float shown = overWeight / max( overWeight + weightAbove( firstRange, level ), 1e-6 );
+	surf.color = mix( surf.color, over.color, shown );
+	surf.f0 = mix( surf.f0, over.f0, shown );
+	surf.gloss = mix( surf.gloss, over.gloss, shown );
+	surf.normal = mix( surf.normal, over.normal, shown );
+	surf.model = mix( surf.model, over.model, shown );
+}
+#endif
+#ifdef SC_VERTEX_WEAR
+surf.color *= vScVertex.y;
+surf.f0 *= vScVertex.y;
 #endif
 #ifdef SC_AO
 vec3 macroAO = texture2D( uMacroAO, vMapUv * uMacroTile ).rgb;
@@ -1233,7 +1510,19 @@ diffuseColor.rgb *= surf.color;`
 			shader.fragmentShader,
 			'normal_fragment_maps',
 			MAP_N_LINE,
-			'vec3 mapN = addNormal( unitNormal( macroNormal ), unitNormal( surf.normal ) );'
+			'vec3 mapN = addNormal( unitNormal( macroNormal ), unitNormal( surf.normal ) );',
+			`#ifdef SC_IRIDESCENCE
+{
+	// The reflection's colour runs along the gradient with the angle between
+	// view and surface; 0.25 in the picture changes nothing.
+	vec3 toEye = normalize( vViewPosition );
+	vec2 eye = vec2( dot( normalize( tbn[ 0 ] ), toEye ), dot( normalize( tbn[ 1 ] ), toEye ) );
+	vec2 at = abs( 1.0 - abs( eye - mapN.xy ) ) * uIridescent.xy;
+	vec2 edge = 0.5 / vec2( textureSize( uIridescence, 0 ) );
+	vec3 tint = ( textureLod( uIridescence, clamp( at, edge, 1.0 - edge ), 0.0 ).rgb - 0.25 ) * uIridescent.z * 3.0 + 1.0;
+	surf.f0 = clamp( surf.f0 * tint, 0.0, 1.0 );
+}
+#endif`
 		);
 		shader.fragmentShader = withF0(
 			shader.fragmentShader,

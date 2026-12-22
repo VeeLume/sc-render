@@ -5,12 +5,15 @@
 // fitted to 70% of the cell's width, height and depth, lit by its category's
 // light group (rotated (90,180,0), projectors along local +X).
 import * as THREE from 'three';
-import type { BoneInfo, ModelInfo, PartLook, SceneItem, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
+import type { BoneInfo, ModelInfo, PartLook, SceneItem, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
 import { Library, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
 import { buildMaterial, lightBySurroundings } from './materials';
-/** A tint palette: entries A, B, C. */
-export type Palette = ScenePaletteEntry[];
+/** A tint palette: entries A, B, C and the logo. */
+export interface Palette {
+	entries: ScenePaletteEntry[];
+	decal: ScenePaletteDecal | null;
+}
 
 const DEG = Math.PI / 180;
 const FOV = 10;
@@ -637,6 +640,7 @@ async function buildItem(
 	const pad = '  '.repeat(depth);
 	log.push(`${pad}${item.record}`);
 	const group = new THREE.Group();
+	const palette = item.palette ? { entries: item.palette, decal: item.palette_decal } : undefined;
 	for (const piece of item.pieces) {
 		const key = piece.geometry.toLowerCase();
 		let loading = models.get(key);
@@ -662,7 +666,7 @@ async function buildItem(
 			character.posing && info.joints_offset != null && piece.geometry.toLowerCase().endsWith('.skin')
 				? { bones: await character.skinBones(piece.geometry), rig: character }
 				: undefined;
-		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, item.palette ?? undefined, look, skin));
+		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, palette, look, skin));
 	}
 	if (!item.attachments.length) return group;
 	const bones = item.skeleton ? await lib.skeleton(item.skeleton) : [];

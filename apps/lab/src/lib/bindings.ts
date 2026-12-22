@@ -419,6 +419,21 @@ export type SceneLight = { name: string; pos: [number, number, number];
  */
 rot: [number, number, number]; color: [number, number, number]; intensity: number; radius: number; fov: number; casts_shadows: boolean }
 /**
+ * A palette's logo and the colours of its three parts, which also recolour
+ * the stencils of materials that ask for the palette's.
+ */
+export type ScenePaletteDecal = { 
+/**
+ * A stencil texture: one part each in red, green and blue. Drawn where
+ * a material names `$TintPaletteDecal`; empty when the palette has only
+ * colours.
+ */
+texture: string; 
+/**
+ * sRGB bytes; `None` where the palette leaves a colour out.
+ */
+colors: [([number, number, number] | null), ([number, number, number] | null), ([number, number, number] | null)] }
+/**
  * A palette entry, sRGB bytes; gloss 0..=255.
  */
 export type ScenePaletteEntry = { tint: [number, number, number]; spec: [number, number, number]; gloss: number }
@@ -442,7 +457,11 @@ pieces: ScenePiece[];
  * `.chr` whose bones the attachments name; without one they name
  * geometry nodes of the pieces.
  */
-skeleton: string | null; attachments: SceneAttachment[]; palette: [ScenePaletteEntry, ScenePaletteEntry, ScenePaletteEntry] | null }
+skeleton: string | null; attachments: SceneAttachment[]; palette: [ScenePaletteEntry, ScenePaletteEntry, ScenePaletteEntry] | null; 
+/**
+ * The palette's logo, when it has one.
+ */
+palette_decal: ScenePaletteDecal | null }
 export type ScenePiece = { geometry: string; 
 /**
  * `None`: the geometry's own `MtlName`.
