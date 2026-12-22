@@ -28,6 +28,21 @@
 //                  TexSlot2 ddna; TransmittanceColor glows through when
 //                  TRANSMITTANCE_LIGHTING is on (a stand-in for the game's
 //                  light transmission). Its detail layers are not modelled.
+//   MeshDecal      Drawn over the surface it lies on, casting no shadow, unless
+//                  DISABLE_ALPHA_BLEND. Colour sheet: TexSlot1 colour and
+//                  coverage, TexSlot2 specular, TexSlot3 ddna. Coverage x
+//                  Opacity x vertex alpha (VERTCOLORS) is alpha-tested, then
+//                  shaped by DecalFalloff (exponent) and DecalAlphaMultiplier
+//                  (their order is assumed) and scaled by DecalDiffuseOpacity.
+//                  - Stencil (STENCIL_MAP, no sheet): TexSlot7's R, G, B are
+//                    the coverage of StencilDiffuseColor, 2 and 3 (inferred
+//                    from the maps: black background, opaque alpha).
+//                  - Relief only (parallax, none of TexSlot5-8): TexSlot1 is a
+//                    light grey relief sheet that multiplies the surface below.
+//                  - Not drawn: `$RenderToTexture` (the game's live UI) and
+//                    `$TintPaletteDecal` (the palette's logo, not in the scene
+//                    data yet), and decals without a picture.
+//                  Tint modes, wear, breakup and parallax are not modelled.
 //   LayerBlend_V2  Up to four MatLayers BaseLayer1-4 (each a `Layer` .mtl with
 //                  TexSlot1 diffuse, TexSlot2 ddna). The rules below follow
 //                  the game's own G-buffer shader (read from the local Vulkan
@@ -54,7 +69,8 @@
 //                  - Layer ShadingModel 4 (fabrics) is drawn as sheen instead
 //                    of specular, 1 and 3 (`_clearcoat` layers) with a clear
 //                    coat: stand-ins for the game's deferred lighting models.
-//                  TexSlot3 macro normal; layer textures tiled by the layer's
+//                  TexSlot3 macro normal, whose gloss multiplies the blended
+//                  layers' gloss; layer textures tiled by the layer's
 //                  UVTiling. With the DECALS feature, TexSlot9 is a decal
 //                  sheet placed by the vertex colour (24 bits -> two 12-bit
 //                  coordinates, StarBreaker addon's layer_blend_decals);
@@ -143,7 +159,160 @@ export async function buildMaterial(lib: Library, s: SubMaterialInfo, palette?: 
 	if (s.shader === 'GlassPBR') return glass(lib, s);
 	if (s.shader === 'Organic') return organic(lib, s);
 	if (s.shader === 'HairPBR') return hair(lib, s, look);
+	if (s.shader === 'MeshDecal') return meshDecal(lib, s);
 	return illum(lib, s);
+}
+
+/** Blend `m` over the surface it lies on. */
+function overlay(m: THREE.Material) {
+	m.transparent = true;
+	m.depthWrite = false;
+	liftOff(m);
+}
+
+/** A decal's mesh lies exactly on its host's: pull it towards the camera. */
+function liftOff(m: THREE.Material) {
+	m.polygonOffset = true;
+	m.polygonOffsetFactor = -1;
+	m.polygonOffsetUnits = -4;
+}
+
+/** `null` when the picture is one we do not have (see the file's header). */
+async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Material | null> {
+	const has = (feature: string) => s.features.includes(feature);
+	/** A slot's file; `$RenderToTexture` and `$TintPaletteDecal` are not files. */
+	const file = (name: string) => {
+		const f = slot(s, name)?.file;
+		return f && !f.startsWith('$') ? f : undefined;
+	};
+	const param = (k: string) => s.params.find(([key]) => key === k)?.[1];
+	const num = (k: string, fallback: number) => {
+		const v = Number(param(k) ?? fallback);
+		return Number.isFinite(v) ? v : fallback;
+	};
+	const rgb = (k: string) => {
+		const v = (param(k) ?? '').split(',').map(Number);
+		return v.length === 3 && v.every(Number.isFinite) ? color(v as [number, number, number]) : new THREE.Color(1, 1, 1);
+	};
+
+	const sheetFile = file('TexSlot1');
+	const stencilFile = !sheetFile && has('STENCIL_MAP') ? file('TexSlot7') : undefined;
+	const picture = sheetFile ?? stencilFile;
+	const map = picture ? await lib.texture(picture, 'color') : null;
+	if (!map) return null;
+
+	const vertexColour = has('VERTCOLORS');
+	const relief =
+		!!sheetFile &&
+		has('PARALLAX_OCCLUSION_MAPPING') &&
+		!has('STENCIL_MAP') &&
+		!['TexSlot5', 'TexSlot6', 'TexSlot7', 'TexSlot8'].some((n) => slot(s, n));
+	const blended = !has('DISABLE_ALPHA_BLEND');
+	const defines = [stencilFile ? 'SC_STENCIL' : '', vertexColour ? 'SC_VERTEX_COLOUR' : '', blended ? 'SC_BLEND' : '', relief ? 'SC_RELIEF' : ''].filter(Boolean);
+
+	const uniforms = {
+		uOpacity: { value: s.opacity * (stencilFile ? num('StencilOpacity', 1) : 1) },
+		uAlphaRef: { value: s.alpha_test },
+		uFalloff: { value: num('DecalFalloff', 1) },
+		uAlphaMul: { value: num('DecalAlphaMultiplier', 1) },
+		uColourOpacity: { value: num('DecalDiffuseOpacity', 1) },
+		uStencilTile: { value: num('StencilTiling', 1) || 1 },
+		uStencil1: { value: rgb('StencilDiffuseColor') },
+		uStencil2: { value: rgb('StencilDiffuseColor2') },
+		uStencil3: { value: rgb('StencilDiffuseColor3') }
+	};
+	/** Sets the decal's colour and opacity; the same for both materials below. */
+	const patch = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+		Object.assign(shader.uniforms, uniforms);
+		shader.vertexShader = shader.vertexShader
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\nvarying vec4 vScColor;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvScColor = scColor;');
+		shader.fragmentShader = shader.fragmentShader
+			.replace(
+				'#include <common>',
+				`#include <common>
+${defines.map((d) => `#define ${d}\n`).join('')}uniform float uOpacity, uAlphaRef, uFalloff, uAlphaMul, uColourOpacity, uStencilTile;
+uniform vec3 uStencil1, uStencil2, uStencil3;
+varying vec4 vScColor;`
+			)
+			.replace(
+				'#include <map_fragment>',
+				`#ifdef SC_STENCIL
+vec3 mask = texture2D( map, vMapUv * uStencilTile ).rgb;
+float decalAlpha = max( max( mask.r, mask.g ), mask.b );
+diffuseColor.rgb = ( mask.r * uStencil1 + mask.g * uStencil2 + mask.b * uStencil3 ) / max( mask.r + mask.g + mask.b, 1e-4 );
+#else
+vec4 sheet = texture2D( map, vMapUv );
+float decalAlpha = sheet.a;
+diffuseColor.rgb *= sheet.rgb;
+#endif
+#ifdef SC_VERTEX_COLOUR
+decalAlpha *= vScColor.a;
+diffuseColor.rgb *= vScColor.rgb;
+#endif
+decalAlpha *= uOpacity;
+if ( decalAlpha < uAlphaRef ) discard;
+#ifdef SC_BLEND
+// max: pow( 0, x ) is undefined in GLSL for small x.
+decalAlpha = decalAlpha > 0.0 ? clamp( pow( decalAlpha, max( uFalloff, 1e-5 ) ) * uAlphaMul, 0.0, 1.0 ) : 0.0;
+diffuseColor.a = decalAlpha * uColourOpacity;
+#else
+diffuseColor.a = 1.0;
+#endif
+#ifdef SC_RELIEF
+// Blended as host x this: 1 leaves the host alone.
+diffuseColor = vec4( mix( vec3( 1.0 ), diffuseColor.rgb, diffuseColor.a ), 1.0 );
+#endif`
+			);
+	};
+	// A mesh without vertex colours reads white.
+	const whiteVertices = { defaultAttributeValues: { scColor: [1, 1, 1, 1] }, userData: { noShadow: true } };
+	const key = `meshDecal-${defines.join('-')}`;
+
+	if (relief) {
+		const m = new THREE.MeshBasicMaterial({ color: color(s.diffuse), map, toneMapped: false });
+		Object.assign(m, whiteVertices);
+		m.blending = THREE.CustomBlending;
+		m.blendSrc = THREE.ZeroFactor;
+		m.blendDst = THREE.SrcColorFactor;
+		m.blendSrcAlpha = THREE.ZeroFactor;
+		m.blendDstAlpha = THREE.OneFactor;
+		overlay(m);
+		m.customProgramCacheKey = () => key;
+		m.onBeforeCompile = patch;
+		return m;
+	}
+
+	const m = new THREE.MeshPhysicalMaterial({ color: color(s.diffuse), map, metalness: 0, roughness: 1 });
+	Object.assign(m, whiteVertices);
+	const nrm = file('TexSlot3');
+	if (nrm && isNormal(nrm)) {
+		m.normalMap = await lib.texture(nrm, 'normal');
+		m.normalScale.set(1, -1);
+		if (hasGloss(nrm)) m.roughnessMap = await lib.texture(nrm, 'gloss');
+	}
+	const specFile = file('TexSlot2');
+	const specMap = specFile ? await lib.texture(specFile, 'color') : null;
+	const gloss = m.roughnessMap ? 'texture2D( roughnessMap, vRoughnessMapUv ).g * uGlossMul' : 'uGlossMul';
+	if (blended) overlay(m);
+	else liftOff(m);
+	m.customProgramCacheKey = () => `${key}${specMap ? '-spec' : ''}`;
+	m.onBeforeCompile = (shader) => {
+		patch(shader);
+		Object.assign(shader.uniforms, {
+			uGlossMul: { value: s.shininess / 255 },
+			uF0: { value: color(s.specular) },
+			uSpecMap: { value: specMap }
+		});
+		shader.fragmentShader = withF0(
+			shader.fragmentShader
+				.replace('#include <common>', `#include <common>\nuniform float uGlossMul;\nuniform vec3 uF0;${specMap ? '\nuniform sampler2D uSpecMap;' : ''}`)
+				.replace('#include <roughnessmap_fragment>', `float roughnessFactor = 1.0 - ${gloss};`)
+				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
+			specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'
+		);
+	};
+	return m;
 }
 
 async function illum(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> {
@@ -183,13 +352,7 @@ async function illum(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> 
 			specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'
 		);
 	};
-	if (s.features.includes('DECAL')) {
-		m.transparent = true;
-		m.depthWrite = false;
-		m.polygonOffset = true;
-		m.polygonOffsetFactor = -1;
-		m.polygonOffsetUnits = -4;
-	}
+	if (s.features.includes('DECAL')) overlay(m);
 	if (s.alpha_test > 0) m.alphaTest = s.alpha_test;
 	if (s.opacity < 1) {
 		m.transparent = true;
@@ -262,8 +425,10 @@ async function hair(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<
 		alphaToCoverage: true
 	});
 	const opacity = slot(s, 'TexSlot1');
-	if (opacity) m.alphaMap = await lib.texture(opacity.file, 'mask');
+	if (opacity) m.alphaMap = await lib.texture(opacity.file, 'color');
 	m.userData.noShadow = true;
+	// WebGL keeps the last default set, and a decal's is white.
+	Object.assign(m, { defaultAttributeValues: { scColor: [0, 0, 0, 1] } });
 	const uniforms = {
 		uMelanin: { value: num('BaseMelanin', 0.5) },
 		uRedness: { value: num('BaseMelaninRedness', 0) },
@@ -480,7 +645,7 @@ async function layerBlend(lib: Library, s: SubMaterialInfo, palette?: Palette): 
 	const neutral = await resolveLayer(lib, undefined, palette);
 	const layers = await Promise.all(named.map((l) => (l ? resolveLayer(lib, l, palette, s) : undefined)));
 	const blendSlot = s.features.includes('BLEND_MAP') ? slot(s, 'TexSlot12') : undefined;
-	const blend = blendSlot ? await lib.texture(blendSlot.file, 'mask') : null;
+	const blend = blendSlot ? await lib.texture(blendSlot.file, 'color') : null;
 	const decalSlot =
 		s.features.includes('DECALS') && !s.features.includes('WEAR_DIRT_AO_VERTEX') ? slot(s, 'TexSlot9') : undefined;
 	const decal = decalSlot ? await lib.texture(decalSlot.file, 'color') : null;
@@ -489,9 +654,11 @@ async function layerBlend(lib: Library, s: SubMaterialInfo, palette?: Palette): 
 	const decalGloss = Number(param('DiffuseDecalGloss') ?? 10) / 255;
 	const decalSpec = (param('DiffuseDecalSpec') ?? '0.04,0.04,0.04').split(',').map(Number) as [number, number, number];
 	const macroSlot = [slot(s, 'TexSlot3'), slot(s, 'TexSlot2')].find((t) => t && isNormal(t.file));
-	const macro = macroSlot ? await lib.texture(macroSlot.file, 'normal') : null;
+	// Packed with its gloss, which spares a sampler; a `_ddn` map has none.
+	const macro = macroSlot ? await lib.texture(macroSlot.file, 'normal_gloss') : null;
+	const macroGloss = macroSlot?.slot === 'TexSlot3' && hasGloss(macroSlot.file);
 	const halSlot = slot(s, 'TexSlot13');
-	const hal = halSlot ? await lib.texture(halSlot.file, 'mask') : null;
+	const hal = halSlot ? await lib.texture(halSlot.file, 'color') : null;
 	const hueLut = hal ? await lib.hueLut() : null;
 	// Shader slots: the base drawn where the blend map is black (layer 4),
 	// then the layers its R, G, B channels mix in (layers 1, 2, 3). Without a
@@ -520,7 +687,7 @@ async function layerBlend(lib: Library, s: SubMaterialInfo, palette?: Palette): 
 	}
 	// Optional samplers are declared only where used; each variant needs its
 	// own program cache key (three keys programs by this function's text).
-	const variant = [hal && hueLut ? 'SC_HAL' : '', decal ? 'SC_DECAL' : '', macro ? 'SC_MACRO' : ''].filter(Boolean);
+	const variant = [hal && hueLut ? 'SC_HAL' : '', decal ? 'SC_DECAL' : '', macro ? 'SC_MACRO' : '', macro && macroGloss ? 'SC_MACRO_GLOSS' : ''].filter(Boolean);
 	const defines = variant.map((d) => `#define ${d}\n`).join('');
 	m.customProgramCacheKey = () => `layerBlend-${variant.join('-')}`;
 	m.onBeforeCompile = (shader) => {
@@ -579,6 +746,7 @@ uniform sampler2D uDecal;
 #endif
 #ifdef SC_MACRO
 uniform sampler2D uMacroNrm;
+vec3 macroNG;
 #endif
 uniform vec3 uBlendWeights, uDecalSpec;
 uniform vec3 uColor0, uColor1, uColor2, uColor3, uF00, uF01, uF02, uF03;
@@ -636,6 +804,12 @@ float halShift = clamp( ( hal.x - 0.5 ) * 2.0, -1.0, 1.0 );
 layerColor = hueShift( clamp( layerColor * halLum, 0.0, 1.0 ), halShift ) * hal.y;
 layerF0 = hueShift( clamp( layerF0 * halLum, 0.0, 1.0 ), halShift ) * hal.y;
 #endif
+#ifdef SC_MACRO
+macroNG = texture2D( uMacroNrm, vMapUv ).rgb;
+#endif
+#ifdef SC_MACRO_GLOSS
+layerGloss *= macroNG.b;
+#endif
 diffuseColor.rgb *= layerColor;
 decalA = 0.0;
 #ifdef SC_DECAL
@@ -658,7 +832,8 @@ diffuseColor.rgb = mix( diffuseColor.rgb, decalTex.rgb, decalA );
 			`vec2 nxy = layerNormal * 2.0 - 1.0;
 vec3 nLayer = vec3( nxy, sqrt( max( 1.0 - dot( nxy, nxy ), 0.0 ) ) );
 #ifdef SC_MACRO
-vec3 nMacro = texture2D( uMacroNrm, vMapUv ).xyz * 2.0 - 1.0;
+vec2 mxy = macroNG.rg * 2.0 - 1.0;
+vec3 nMacro = vec3( mxy, sqrt( max( 1.0 - dot( mxy, mxy ), 0.0 ) ) );
 vec3 mapN = normalize( vec3( nMacro.xy + nLayer.xy, nMacro.z * nLayer.z ) );
 #else
 vec3 mapN = nLayer;

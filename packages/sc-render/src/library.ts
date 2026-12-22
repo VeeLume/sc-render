@@ -63,13 +63,12 @@ export interface RenderSource {
 }
 
 /**
- * `color` and `mask` are delivered as stored. `color` (diffuse, decal
- * sheets) is always sampled as sRGB: not every diffuse map carries the
- * engine's sRGB flag, and reading unflagged ones as linear washes blacks
- * out to grey. `mask` follows the flag: blend maps are sRGB, HueAoLum maps
- * linear.
+ * How a texture is loaded. `color` maps are sampled as sRGB or linear as
+ * their own engine flag says (`TextureData.srgb`): most diffuse maps and
+ * blend maps are sRGB, HueAoLum maps and about one diffuse map in six are
+ * not. The average colour stored in the file's header agrees with the flag.
  */
-export type TextureKind = DecodeKind | 'mask';
+export type TextureKind = DecodeKind;
 
 const libraries = new WeakMap<RenderSource, Library>();
 
@@ -135,7 +134,7 @@ export class Library {
 	texture(path: string, kind: TextureKind, max = 1024): Promise<THREE.DataTexture | null> {
 		return cached(this.textures, `${kind}|${max}|${path.toLowerCase()}`, () =>
 			this.source
-				.texture(path, kind === 'mask' ? 'color' : kind, max)
+				.texture(path, kind, max)
 				.then((t) => {
 					// The file's own mips (they carry the engine's gloss filtering).
 					const mipmaps = t.levels.map((data, i) => ({
@@ -150,7 +149,7 @@ export class Library {
 					tex.minFilter = THREE.LinearMipmapLinearFilter;
 					tex.generateMipmaps = false;
 					tex.anisotropy = 8;
-					tex.colorSpace = kind === 'color' || t.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+					tex.colorSpace = t.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
 					tex.needsUpdate = true;
 					return tex;
 				})
