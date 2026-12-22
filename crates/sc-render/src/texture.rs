@@ -12,8 +12,9 @@ use crate::{Error, Result};
 pub enum TextureKind {
     /// As stored (diffuse, masks, decals).
     Color,
-    /// Tangent-space normal map: RG as stored (BC5 is signed), B rebuilt
-    /// as `sqrt(1 - x² - y²)`; all three encoded `n × 0.5 + 0.5`.
+    /// Tangent-space normal map: X along U in R, Y along V (down the image)
+    /// in G, Z rebuilt as `sqrt(1 - x² - y²)` in B; all three encoded
+    /// `n × 0.5 + 0.5`. The game stores X and Y the other way round.
     Normal,
     /// The gloss of a `ddna` map: the separate `.a` texture's red channel,
     /// else the main texture's alpha; delivered in R, G and B.
@@ -52,6 +53,7 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
     match kind {
         TextureKind::Color => return Ok(rgba(levels, t.is_srgb())),
         TextureKind::Normal => {
+            swap_xy(&mut levels);
             for px in levels
                 .iter_mut()
                 .flat_map(|m| m.data.as_chunks_mut::<4>().0)
@@ -64,6 +66,7 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
             }
         }
         TextureKind::NormalGloss => {
+            swap_xy(&mut levels);
             let alpha = match &t.alpha {
                 Some(a) => Some(decode_chain(a, max_size)?).filter(|a| {
                     a.len() == levels.len()
@@ -97,6 +100,17 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
         }
     }
     Ok(rgba(levels, false))
+}
+
+/// The game stores a normal map's Y in red and its X in green, in every
+/// format (its shaders read `.yx`; 44 of 50 maps are only curl-free that way).
+fn swap_xy(levels: &mut [Mip]) {
+    for px in levels
+        .iter_mut()
+        .flat_map(|m| m.data.as_chunks_mut::<4>().0)
+    {
+        px.swap(0, 1);
+    }
 }
 
 fn rgba(levels: Vec<Mip>, srgb: bool) -> Rgba {
@@ -229,5 +243,21 @@ fn halve(m: &Mip) -> Mip {
         width: w,
         height: h,
         data,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_normal_map_comes_out_with_x_in_red() {
+        let mut levels = vec![Mip {
+            width: 1,
+            height: 1,
+            data: vec![10, 200, 30, 40],
+        }];
+        swap_xy(&mut levels);
+        assert_eq!(levels[0].data, [200, 10, 30, 40]);
     }
 }

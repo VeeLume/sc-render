@@ -5,7 +5,24 @@
 // Reconstructed behaviour, tuned against in-game screenshots (StarBreaker's
 // Blender addon is the reference for slot roles):
 //   Illum          TexSlot1 diffuse, TexSlot2 normal (+ gloss in `_ddna`),
-//                  Specular = F0, Shininess / 255 scales gloss.
+//                  TexSlot4 specular map, Specular = F0, Shininess / 255
+//                  scales gloss. Rules from the game's own shader source:
+//                  - BLENDLAYER: a second surface (TexSlot9 diffuse, 3 ddna,
+//                    10 specular, the BlendLayer2* parameters) over the
+//                    first by (vertex alpha x TexSlot12 x (1 + BlendFactor))
+//                    ^ BlendFalloff. On ships the first is the bare, worn
+//                    surface and the second its paint. Such a material is
+//                    never a decal. Without a mask only the first is drawn
+//                    (what the game binds there is unknown).
+//                  - DETAIL_MAPPING: TexSlot6, and 13 for the second
+//                    surface, tiled by their own texture modifiers: R scales
+//                    colour and B gloss by 1 + (2v - 1) x strength, G and A
+//                    add a normal. ALPHAMASK_DETAILMAP fades it by alpha.
+//                  - VERTCOLORS multiplies the colour (blue alone with a
+//                    damage map) and, without a blend layer, the opacity.
+//                  - DECAL: coverage (alpha x TexSlot12 with
+//                    DECAL_OPACITY_MAP) shaped as MeshDecal's below.
+//                  Glow, tint gradients, parallax and damage are not modelled.
 //   GlassPBR       Diffuse is the glass tint (1 = clear, 0.05 = a dark visor;
 //                  Opacity stays 1 and is not transparency), Specular = F0,
 //                  Shininess / 255 = gloss, TexSlot2 normal. Drawn as a
@@ -31,9 +48,11 @@
 //   MeshDecal      Drawn over the surface it lies on, casting no shadow, unless
 //                  DISABLE_ALPHA_BLEND. Colour sheet: TexSlot1 colour and
 //                  coverage, TexSlot2 specular, TexSlot3 ddna. Coverage x
-//                  Opacity x vertex alpha (VERTCOLORS) is alpha-tested, then
-//                  shaped by DecalFalloff (exponent) and DecalAlphaMultiplier
-//                  (their order is assumed) and scaled by DecalDiffuseOpacity.
+//                  vertex alpha (VERTCOLORS) is shaped as (coverage x
+//                  DecalAlphaMultiplier) ^ DecalFalloff, alpha-tested, then
+//                  scaled by Opacity. DecalDiffuseOpacity scales the colour
+//                  alone: below 1 the decal is mostly relief and shine
+//                  (`reliefBlending`). Alpha above AlphaGlowCutoff is glow.
 //                  - Stencil (STENCIL_MAP, no sheet): TexSlot7's R, G, B are
 //                    the coverage of StencilDiffuseColor, 2 and 3 (inferred
 //                    from the maps: black background, opaque alpha).
@@ -54,9 +73,9 @@
 //                    USE_SPECULAR_MAPS, else its average does.
 //                  - Its TexSlot7 detail map (USE_DETAIL_MAPS) scales colour
 //                    and gloss by 1 + (2v - 1) x strength and adds its normal.
-//                  - Material: TexSlot1 macro AO on colour and F0 (F0
-//                    assumed, as HueAoLum does), TexSlot3 macro normal whose
-//                    gloss multiplies the layers', both by MacroTiling.
+//                  - Material: TexSlot1 macro AO on colour and F0, TexSlot3
+//                    macro normal whose gloss multiplies the layers', both
+//                    by MacroTiling.
 //                  Secondary layers, stencils, iridescence, emission and
 //                  parallax are not modelled.
 //   LayerBlend_V2  Up to four MatLayers BaseLayer1-4 (each a `Layer` .mtl with
@@ -132,6 +151,27 @@ function patchChunk(shader: string, name: keyof typeof THREE.ShaderChunk, line: 
 function withF0(fragmentShader: string, f0: string, after = ''): string {
 	return patchChunk(fragmentShader, 'lights_physical_fragment', F0_LINE, `material.specularColor = ${f0};`, after);
 }
+
+/**
+ * The game's normal maths: `unitNormal` rebuilds Z, `addNormal` lays the
+ * normal `detail` on `base`.
+ */
+const NORMAL_GLSL = `
+vec3 unitNormal( vec2 xy ) {
+	return vec3( xy, sqrt( max( 1e-6, 1.0 - dot( xy, xy ) ) ) );
+}
+vec3 addNormal( vec3 base, vec3 detail ) {
+	base.z += 1.0;
+	detail.xy = -detail.xy;
+	return normalize( base * dot( base, detail ) - detail * base.z );
+}`;
+
+/** A decal's coverage, as the game shapes it. max: `pow( 0, x )` is undefined in GLSL for small x. */
+const SHAPED_ALPHA_GLSL = `
+float shapedAlpha( float alpha, float multiplier, float falloff ) {
+	float a = alpha * multiplier;
+	return a > 0.0 ? min( pow( a, max( falloff, 1e-5 ) ), 1.0 ) : 0.0;
+}`;
 
 const MAP_N_LINE = 'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;';
 
@@ -228,6 +268,64 @@ function liftOff(m: THREE.Material) {
 	m.polygonOffsetUnits = -4;
 }
 
+/**
+ * A decal whose DecalDiffuseOpacity is below 1 changes the surface's normal
+ * and shine more than its colour: panel lines, rivets. The game writes it
+ * into the G-buffer; here it is lit twice, with its own normal and with the
+ * flat one, and the surface below takes the difference: darker where the
+ * relief turns away from the light, a highlight where it turns towards it.
+ * A relief brighter than the flat surface is not modelled, nor is a specular
+ * colour of its own.
+ */
+function reliefBlending(m: THREE.Material) {
+	m.blending = THREE.CustomBlending;
+	m.blendSrc = THREE.OneFactor;
+	m.blendDst = THREE.SrcAlphaFactor;
+	m.blendSrcAlpha = THREE.ZeroFactor;
+	m.blendDstAlpha = THREE.OneFactor;
+}
+
+/** The shader for `reliefBlending`: `diffuseColor.a` is the decal's coverage, `colour` how much its colour shows. */
+function withRelief(fragmentShader: string, colour: string): string {
+	return fragmentShader
+		.replace(
+			'#include <lights_physical_pars_fragment>',
+			`#include <lights_physical_pars_fragment>
+vec3 flatNormal, flatIrradiance, bumpIrradiance;
+ReflectedLight flatLight;
+void directTwice( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	flatIrradiance += saturate( dot( flatNormal, directLight.direction ) ) * directLight.color;
+	bumpIrradiance += saturate( dot( geometryNormal, directLight.direction ) ) * directLight.color;
+	RE_Direct_Physical( directLight, geometryPosition, flatNormal, geometryViewDir, geometryClearcoatNormal, material, flatLight );
+	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+}
+#undef RE_Direct
+#define RE_Direct directTwice`
+		)
+		.replace(
+			'#include <lights_fragment_begin>',
+			`flatNormal = nonPerturbedNormal;
+flatIrradiance = bumpIrradiance = vec3( 0.0 );
+flatLight = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+#include <lights_fragment_begin>`
+		)
+		.replace(
+			'#include <dithering_fragment>',
+			`vec3 around = ambientLightColor + iblIrradiance + 1e-4;
+float shade = min( luminance( bumpIrradiance + around ) / luminance( flatIrradiance + around ), 1.0 );
+vec3 shine = max( reflectedLight.directSpecular - flatLight.directSpecular, 0.0 );
+#ifdef TONE_MAPPING
+shine = toneMapping( shine );
+#endif
+shine = linearToOutputTexel( vec4( shine, 1.0 ) ).rgb;
+// Blending adds encoded values, so a faint shine would come out strong: what
+// it adds to a mid-grey surface instead.
+shine = sqrt( 0.1225 + shine * shine ) - 0.35;
+float colourAlpha = diffuseColor.a * min( ${colour}, 1.0 );
+gl_FragColor = vec4( mix( shine * diffuseColor.a, gl_FragColor.rgb, colourAlpha ), ( 1.0 - colourAlpha ) * mix( 1.0, pow( shade, 1.0 / 2.2 ), diffuseColor.a ) );`
+		);
+}
+
 /** `null` when the picture is one we do not have (see the file's header). */
 async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Material | null> {
 	const has = (feature: string) => s.features.includes(feature);
@@ -266,6 +364,7 @@ async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Materi
 		uAlphaRef: { value: s.alpha_test },
 		uFalloff: { value: num('DecalFalloff', 1) },
 		uAlphaMul: { value: num('DecalAlphaMultiplier', 1) },
+		uGlowCutoff: { value: num('AlphaGlowCutoff', 0) },
 		uColourOpacity: { value: num('DecalDiffuseOpacity', 1) },
 		uStencilTile: { value: num('StencilTiling', 1) || 1 },
 		uStencil1: { value: rgb('StencilDiffuseColor') },
@@ -282,9 +381,9 @@ async function meshDecal(lib: Library, s: SubMaterialInfo): Promise<THREE.Materi
 			.replace(
 				'#include <common>',
 				`#include <common>
-${defines.map((d) => `#define ${d}\n`).join('')}uniform float uOpacity, uAlphaRef, uFalloff, uAlphaMul, uColourOpacity, uStencilTile;
+${defines.map((d) => `#define ${d}\n`).join('')}uniform float uOpacity, uAlphaRef, uFalloff, uAlphaMul, uGlowCutoff, uColourOpacity, uStencilTile;
 uniform vec3 uStencil1, uStencil2, uStencil3;
-varying vec4 vScColor;`
+varying vec4 vScColor;${SHAPED_ALPHA_GLSL}`
 			)
 			.replace(
 				'#include <map_fragment>',
@@ -301,12 +400,17 @@ diffuseColor.rgb *= sheet.rgb;
 decalAlpha *= vScColor.a;
 diffuseColor.rgb *= vScColor.rgb;
 #endif
-decalAlpha *= uOpacity;
+#ifndef SC_STENCIL
+// Above the cutoff the sheet's alpha is glow, not coverage.
+if ( uGlowCutoff > 0.0 ) decalAlpha = min( decalAlpha / uGlowCutoff, 1.0 );
+decalAlpha = shapedAlpha( decalAlpha, uAlphaMul, uFalloff );
+#endif
 if ( decalAlpha < uAlphaRef ) discard;
 #ifdef SC_BLEND
-// max: pow( 0, x ) is undefined in GLSL for small x.
-decalAlpha = decalAlpha > 0.0 ? clamp( pow( decalAlpha, max( uFalloff, 1e-5 ) ) * uAlphaMul, 0.0, 1.0 ) : 0.0;
-diffuseColor.a = decalAlpha * uColourOpacity;
+diffuseColor.a = decalAlpha * uOpacity;
+#ifndef SC_ENGRAVED
+diffuseColor.a *= uColourOpacity;
+#endif
 #else
 diffuseColor.a = 1.0;
 #endif
@@ -339,15 +443,17 @@ diffuseColor = vec4( mix( vec3( 1.0 ), diffuseColor.rgb, diffuseColor.a ), 1.0 )
 	const nrm = file('TexSlot3');
 	if (nrm && isNormal(nrm)) {
 		m.normalMap = await lib.texture(nrm, 'normal');
-		m.normalScale.set(1, -1);
 		if (hasGloss(nrm)) m.roughnessMap = await lib.texture(nrm, 'gloss');
 	}
+	const engraved = blended && !!m.normalMap && uniforms.uColourOpacity.value < 1;
+	if (engraved) defines.push('SC_ENGRAVED');
 	const specFile = file('TexSlot2');
 	const specMap = specFile ? await lib.texture(specFile, 'color') : null;
 	const gloss = m.roughnessMap ? 'texture2D( roughnessMap, vRoughnessMapUv ).g * uGlossMul' : 'uGlossMul';
 	if (blended) overlay(m);
 	else liftOff(m);
-	m.customProgramCacheKey = () => `${key}${specMap ? '-spec' : ''}`;
+	if (engraved) reliefBlending(m);
+	m.customProgramCacheKey = () => `${key}${engraved ? '-engraved' : ''}${specMap ? '-spec' : ''}`;
 	m.onBeforeCompile = (shader) => {
 		patch(shader);
 		Object.assign(shader.uniforms, {
@@ -362,55 +468,268 @@ diffuseColor = vec4( mix( vec3( 1.0 ), diffuseColor.rgb, diffuseColor.a ), 1.0 )
 				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
 			specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'
 		);
+		if (engraved) shader.fragmentShader = withRelief(shader.fragmentShader, 'uColourOpacity');
 	};
 	return m;
 }
 
+/** One of an Illum material's two surfaces: its own, or the blend layer's. */
+interface IllumLayer {
+	diff: THREE.Texture | null;
+	normalGloss: THREE.Texture | null;
+	spec: THREE.Texture | null;
+	detail: THREE.Texture | null;
+	color: THREE.Color;
+	f0: THREE.Color;
+	gloss: number;
+	tiling: number;
+	detailTiling: THREE.Vector2;
+	/** Strengths: x colour, y normal, z gloss. */
+	detailAmount: THREE.Vector3;
+}
+
 async function illum(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> {
-	const m = new THREE.MeshPhysicalMaterial({
-		color: color(s.diffuse),
-		metalness: 0,
-		roughness: 1,
-		side: THREE.FrontSide
-	});
-	const diff = slot(s, 'TexSlot1');
-	if (diff && !isNormal(diff.file)) m.map = await lib.texture(diff.file, 'color');
-	const nrm = [slot(s, 'TexSlot2'), slot(s, 'TexSlot3')].find((t) => t && isNormal(t.file));
-	if (nrm) {
-		m.normalMap = await lib.texture(nrm.file, 'normal');
-		m.normalScale.set(1, -1);
-		if (hasGloss(nrm.file)) m.roughnessMap = await lib.texture(nrm.file, 'gloss');
-	}
-	const specSlot = s.features.includes('SPECULAR_MAP') ? slot(s, 'TexSlot4') : undefined;
-	const specMap = specSlot && m.map ? await lib.texture(specSlot.file, 'color') : null;
-	const hasGlossMap = !!m.roughnessMap;
-	// The patch below differs by these two, which three's own key would miss.
-	m.customProgramCacheKey = () => `illum${hasGlossMap ? '-gloss' : ''}${specMap ? '-spec' : ''}`;
-	m.onBeforeCompile = (shader) => {
-		Object.assign(shader.uniforms, {
-			uGlossMul: { value: s.shininess / 255 },
-			uF0: { value: color(s.specular) },
-			uSpecMap: { value: specMap }
-		});
-		shader.fragmentShader = withF0(
-			shader.fragmentShader
-				.replace('#include <common>', '#include <common>\nuniform float uGlossMul;\nuniform vec3 uF0;\nuniform sampler2D uSpecMap;')
-				.replace(
-					'#include <roughnessmap_fragment>',
-					hasGlossMap
-						? 'float roughnessFactor = 1.0 - texture2D( roughnessMap, vRoughnessMapUv ).g * uGlossMul;'
-						: 'float roughnessFactor = 1.0 - uGlossMul;'
-				)
-				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
-			specMap ? 'uF0 * texture2D( uSpecMap, vMapUv ).rgb' : 'uF0'
-		);
+	const has = (feature: string) => s.features.includes(feature);
+	const param = (k: string) => s.params.find(([key]) => key === k)?.[1];
+	const num = (k: string, fallback: number) => {
+		const v = Number(param(k) ?? fallback);
+		return Number.isFinite(v) ? v : fallback;
 	};
-	if (s.features.includes('DECAL')) overlay(m);
+	const rgb = (k: string) => {
+		const v = (param(k) ?? '').split(',').map(Number);
+		return v.length >= 3 && v.every(Number.isFinite) ? color([v[0], v[1], v[2]]) : new THREE.Color(1, 1, 1);
+	};
+	const picture = async (name: string) => {
+		const file = slot(s, name)?.file;
+		return file && !file.startsWith('$') && !isNormal(file) ? lib.texture(file, 'color') : null;
+	};
+	const normalGloss = async (name: string) => {
+		const file = slot(s, name)?.file;
+		return file && isNormal(file) ? lib.texture(file, 'normal_gloss') : null;
+	};
+	const glossy = (name: string) => hasGloss(slot(s, name)?.file ?? '');
+	const detailTiling = (name: string) => new THREE.Vector2(...(slot(s, name)?.tiling ?? [1, 1]));
+
+	const detailed = has('DETAIL_MAPPING');
+	const mask = has('BLENDLAYER') ? await picture('TexSlot12') : null;
+	// A blend layer is never a decal, whatever the material says.
+	const decal = has('DECAL') && !has('BLENDLAYER');
+	const decalMap = decal && has('DECAL_OPACITY_MAP') ? await picture('TexSlot12') : null;
+
+	const [diff, ng, spec, detail] = await Promise.all([
+		picture('TexSlot1'),
+		normalGloss('TexSlot2'),
+		has('SPECULAR_MAP') ? picture('TexSlot4') : null,
+		detailed ? picture('TexSlot6') : null
+	]);
+	const layers: IllumLayer[] = [
+		{
+			diff,
+			normalGloss: ng,
+			spec,
+			detail,
+			color: color(s.diffuse),
+			f0: color(s.specular),
+			gloss: s.shininess / 255,
+			tiling: 1,
+			detailTiling: detailTiling('TexSlot6'),
+			detailAmount: new THREE.Vector3(num('DetailDiffuseScale', 0.5), num('DetailBumpScale', 0.5), num('DetailGlossScale', 0.5))
+		}
+	];
+	if (mask) {
+		const [diff2, ng2, spec2, detail2] = await Promise.all([
+			picture('TexSlot9'),
+			normalGloss('TexSlot3'),
+			picture('TexSlot10'),
+			detailed ? picture('TexSlot13') : null
+		]);
+		layers.push({
+			diff: diff2,
+			normalGloss: ng2,
+			spec: spec2,
+			detail: detail2,
+			color: rgb('BlendLayer2DiffuseColor'),
+			f0: rgb('BlendLayer2SpecularColor'),
+			gloss: num('BlendLayer2Glossiness', 10) / 255,
+			tiling: num('BlendLayer2Tiling', 1),
+			detailTiling: detailTiling('TexSlot13'),
+			detailAmount: new THREE.Vector3(num('BlendDetailDiffuseScale', 0.5), num('BlendDetailBumpScale', 0.5), num('BlendDetailGlossScale', 0.5))
+		});
+	}
+
+	const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 1, side: THREE.FrontSide });
+	// A mesh without vertex colours reads white.
+	Object.assign(m, { defaultAttributeValues: { scColor: [1, 1, 1, 1] } });
+	m.map = diff ?? WHITE;
+	const bumpy = layers.some((l) => l.normalGloss || l.detail);
+	if (bumpy) m.normalMap = ng ?? FLAT_GLOSS;
+	if (decal) overlay(m);
+	const engraved = decal && bumpy && num('DecalDiffuseOpacity', 1) < 1;
+	if (engraved) reliefBlending(m);
 	if (s.alpha_test > 0) m.alphaTest = s.alpha_test;
 	if (s.opacity < 1) {
 		m.transparent = true;
 		m.opacity = s.opacity;
 	}
+
+	const swaying = ['TRANSMITTANCE_LIGHTING', 'WIND_BENDING_MAIN', 'WIND_BENDING_DETAIL', 'OCEAN_SWAY'].some(has);
+	/** What the vertex colour multiplies the colour with. */
+	const vertexTint = has('VERTCOLORS') ? (swaying ? 'aaa' : has('USE_DAMAGE_MAP') ? 'bbb' : 'rgb') : '';
+	const defines = [
+		...layers.flatMap((l, i) => [
+			l.diff ? `SC_DIFF${i}` : '',
+			l.normalGloss ? `SC_NORMAL${i}` : '',
+			l.normalGloss && glossy(i ? 'TexSlot3' : 'TexSlot2') ? `SC_GLOSS${i}` : '',
+			l.spec ? `SC_SPEC${i}` : '',
+			l.detail ? `SC_DETAIL${i}` : ''
+		]),
+		mask ? 'SC_LAYER' : '',
+		mask && vertexTint && swaying ? 'SC_LAYER_HIDDEN' : '',
+		has('ALPHAMASK_DETAILMAP') ? 'SC_DETAIL_MASKED' : '',
+		vertexTint ? `SC_VERTEX_TINT ${vertexTint}` : '',
+		vertexTint && !has('BLENDLAYER') ? 'SC_VERTEX_ALPHA' : '',
+		decal ? 'SC_DECAL' : '',
+		decalMap ? 'SC_DECAL_MAP' : '',
+		engraved ? 'SC_ENGRAVED' : ''
+	].filter(Boolean);
+	m.customProgramCacheKey = () => `illum-${defines.join('-')}`;
+	m.onBeforeCompile = (shader) => {
+		Object.assign(shader.uniforms, {
+			...Object.fromEntries(
+				layers.flatMap((l, i) => [
+					[`uColor${i}`, { value: l.color }],
+					[`uF0${i}`, { value: l.f0 }],
+					[`uGloss${i}`, { value: l.gloss }],
+					[`uTile${i}`, { value: l.tiling }],
+					[`uSpec${i}`, { value: l.spec }],
+					[`uDetail${i}`, { value: l.detail }],
+					[`uDetailTile${i}`, { value: l.detailTiling }],
+					[`uDetailAmount${i}`, { value: l.detailAmount }]
+				])
+			),
+			uDiff1: { value: layers[1]?.diff },
+			uNormal1: { value: layers[1]?.normalGloss },
+			uMask: { value: mask },
+			// Factor, falloff, mask tiling: a new ship's, without wear.
+			uBlend: { value: new THREE.Vector3(num('BlendFactor', 15), num('BlendFalloff', 0.1), num('BlendMaskTiling', 1)) },
+			uDecalMap: { value: decalMap },
+			// Multiplier, falloff, opacity of the colour.
+			uDecal: { value: new THREE.Vector3(num('DecalAlphaMult', 1), num('DecalFalloff', 1), num('DecalDiffuseOpacity', 1)) }
+		});
+		shader.vertexShader = shader.vertexShader
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\nvarying vec4 vScColor;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvScColor = scColor;');
+		const layerUniforms = (i: number) => `uniform vec3 uColor${i}, uF0${i}, uDetailAmount${i};
+uniform float uGloss${i}, uTile${i};
+uniform vec2 uDetailTile${i};
+#ifdef SC_SPEC${i}
+uniform sampler2D uSpec${i};
+#endif
+#ifdef SC_DETAIL${i}
+uniform sampler2D uDetail${i};
+#endif`;
+		/** One layer's values into the `IllumValues` called `v`. */
+		const readLayer = (i: number, v: string, diff: string, normal: string) => `vec2 uv${i} = vMapUv * uTile${i};
+IllumValues ${v} = IllumValues( vec4( uColor${i}, 1.0 ), uF0${i}, uGloss${i}, vec2( 0.0 ) );
+#ifdef SC_DIFF${i}
+${v}.color *= texture2D( ${diff}, uv${i} );
+#endif
+#ifdef SC_SPEC${i}
+${v}.f0 *= texture2D( uSpec${i}, uv${i} ).rgb;
+#endif
+#ifdef SC_NORMAL${i}
+vec3 ng${i} = texture2D( ${normal}, uv${i} ).rgb;
+${v}.normal = ng${i}.rg * 2.0 - 1.0;
+#ifdef SC_GLOSS${i}
+${v}.gloss *= ng${i}.b;
+#endif
+#endif
+#ifdef SC_DETAIL${i}
+addDetail( ${v}, texture2D( uDetail${i}, vMapUv * uDetailTile${i} ), uDetailAmount${i} );
+#endif`;
+		shader.fragmentShader = shader.fragmentShader
+			.replace(
+				'#include <common>',
+				`#include <common>
+${defines.map((d) => `#define ${d}\n`).join('')}${layerUniforms(0)}
+#ifdef SC_LAYER
+${layerUniforms(1)}
+uniform sampler2D uDiff1, uNormal1, uMask;
+uniform vec3 uBlend;
+#endif
+#ifdef SC_DECAL
+uniform vec3 uDecal;
+uniform sampler2D uDecalMap;
+#endif
+varying vec4 vScColor;
+struct IllumValues {
+	vec4 color;
+	vec3 f0;
+	float gloss;
+	vec2 normal;
+};
+IllumValues surf;${NORMAL_GLSL}${SHAPED_ALPHA_GLSL}
+void addDetail( inout IllumValues v, vec4 texel, vec3 amount ) {
+	vec4 d = texel * 2.0 - 1.0;
+#ifdef SC_DETAIL_MASKED
+	d *= v.color.a;
+#endif
+	v.color.rgb = max( v.color.rgb * ( 1.0 + d.r * amount.x ), 0.0 );
+	v.gloss = clamp( v.gloss * ( 1.0 + d.b * amount.z ), 0.0, 1.0 );
+	v.normal = addNormal( unitNormal( v.normal ), unitNormal( d.ga * amount.y ) ).xy;
+}`
+			)
+			.replace(
+				'#include <map_fragment>',
+				`${readLayer(0, 'first', 'map', 'normalMap')}
+surf = first;
+#if defined( SC_LAYER ) && ! defined( SC_LAYER_HIDDEN )
+${readLayer(1, 'second', 'uDiff1', 'uNormal1')}
+float layerMask = vScColor.a * texture2D( uMask, vMapUv * uBlend.z ).r * ( 1.0 + uBlend.x );
+float layered = layerMask > 0.0 ? min( pow( layerMask, max( uBlend.y, 1e-5 ) ), 1.0 ) : 0.0;
+surf.color.rgb = mix( surf.color.rgb, second.color.rgb, layered );
+#ifndef OPAQUE
+surf.color.a = mix( surf.color.a, second.color.a, layered );
+#endif
+surf.f0 = mix( surf.f0, second.f0, layered );
+surf.gloss = mix( surf.gloss, second.gloss, layered );
+surf.normal = mix( surf.normal, second.normal, layered );
+#endif
+#ifdef SC_VERTEX_TINT
+surf.color.rgb *= vScColor.SC_VERTEX_TINT;
+#endif
+#ifdef SC_DECAL
+#ifdef SC_DECAL_MAP
+surf.color.a *= texture2D( uDecalMap, vMapUv ).r;
+#endif
+surf.color.a = shapedAlpha( surf.color.a, uDecal.x, uDecal.y );
+#endif
+#ifdef USE_ALPHATEST
+if ( surf.color.a < alphaTest ) discard;
+#endif
+#ifdef SC_VERTEX_ALPHA
+surf.color.a *= vScColor.a;
+#endif
+#if defined( SC_DECAL ) && ! defined( SC_ENGRAVED )
+surf.color.a *= min( uDecal.z, 1.0 );
+#endif
+diffuseColor *= surf.color;`
+			)
+			// Done above, before the opacity that only fades.
+			.replace('#include <alphatest_fragment>', '')
+			.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 1.0 - surf.gloss;')
+			.replace(IBL_LINE, SPECULAR_ONLY_IBL);
+		if (bumpy) {
+			shader.fragmentShader = patchChunk(
+				shader.fragmentShader,
+				'normal_fragment_maps',
+				MAP_N_LINE,
+				'vec3 mapN = unitNormal( surf.normal );'
+			);
+		}
+		shader.fragmentShader = withF0(shader.fragmentShader, 'surf.f0');
+		if (engraved) shader.fragmentShader = withRelief(shader.fragmentShader, 'uDecal.z');
+	};
 	return m;
 }
 
@@ -428,7 +747,6 @@ async function glass(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> 
 	const nrm = slot(s, 'TexSlot2');
 	if (nrm && isNormal(nrm.file)) {
 		m.normalMap = await lib.texture(nrm.file, 'normal');
-		m.normalScale.set(1, -1);
 	}
 	const f0 = color(s.specular);
 	m.onBeforeCompile = (shader) => {
@@ -568,7 +886,6 @@ async function organic(lib: Library, s: SubMaterialInfo): Promise<THREE.Material
 	const nrm = slot(s, 'TexSlot2');
 	if (nrm && isNormal(nrm.file)) {
 		m.normalMap = await lib.texture(nrm.file, 'normal');
-		m.normalScale.set(1, -1);
 		if (hasGloss(nrm.file)) m.roughnessMap = await lib.texture(nrm.file, 'gloss');
 	}
 	const param = (k: string) => s.params.find(([key]) => key === k)?.[1];
@@ -756,7 +1073,6 @@ async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette):
 	Object.assign(m, { defaultAttributeValues: { scColor: [1, 1, 1, 1] } });
 	m.map = primary.diff ?? WHITE;
 	m.normalMap = primary.normalGloss ?? FLAT_GLOSS;
-	m.normalScale.set(1, -1);
 	const layers = wear ? [primary, wear] : [primary];
 	if (layers.some((l) => l.model.x > 0)) {
 		m.sheen = 1;
@@ -867,11 +1183,12 @@ struct SurfaceValues {
 };
 SurfaceValues surf;
 vec2 macroNormal;
+${NORMAL_GLSL}
 void addDetail( inout SurfaceValues v, vec4 texel, vec3 amount ) {
 	vec4 d = texel * 2.0 - 1.0;
 	v.color = clamp( v.color * ( 1.0 + d.r * amount.x ), 0.0, 1.0 );
 	v.gloss = clamp( v.gloss * ( 1.0 + d.b * amount.z ), 0.0, 1.0 );
-	v.normal += d.ag * amount.y;
+	v.normal = addNormal( unitNormal( v.normal ), unitNormal( d.ga * amount.y ) ).xy;
 }`
 			)
 			.replace(
@@ -916,9 +1233,7 @@ diffuseColor.rgb *= surf.color;`
 			shader.fragmentShader,
 			'normal_fragment_maps',
 			MAP_N_LINE,
-			`float layerZ = sqrt( max( 1.0 - dot( surf.normal, surf.normal ), 0.0 ) );
-float macroZ = sqrt( max( 1.0 - dot( macroNormal, macroNormal ), 0.0 ) );
-vec3 mapN = normalize( vec3( macroNormal + surf.normal, max( macroZ * layerZ, 0.01 ) ) );`
+			'vec3 mapN = addNormal( unitNormal( macroNormal ), unitNormal( surf.normal ) );'
 		);
 		shader.fragmentShader = withF0(
 			shader.fragmentShader,
@@ -982,7 +1297,6 @@ async function layerBlend(lib: Library, s: SubMaterialInfo, palette?: Palette): 
 	// optional decal sheet, macro normal, HueAoLum map and hue LUT.
 	m.map = base.diff ?? WHITE;
 	m.normalMap = base.normalGloss ?? FLAT_GLOSS;
-	m.normalScale.set(1, -1);
 	if (slot4.some((l) => l.model.x > 0)) {
 		m.sheen = 1;
 		m.sheenRoughness = 0.6;

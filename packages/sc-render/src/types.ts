@@ -385,8 +385,9 @@ export type TextureKind =
  */
 "color" | 
 /**
- * Tangent-space normal map: RG as stored (BC5 is signed), B rebuilt
- * as `sqrt(1 - x² - y²)`; all three encoded `n × 0.5 + 0.5`.
+ * Tangent-space normal map: X along U in R, Y along V (down the image)
+ * in G, Z rebuilt as `sqrt(1 - x² - y²)` in B; all three encoded
+ * `n × 0.5 + 0.5`. The game stores X and Y the other way round.
  */
 "normal" | 
 /**
