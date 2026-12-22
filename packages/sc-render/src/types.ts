@@ -272,6 +272,11 @@ aspect: number;
  */
 grid: [number, number] | null; 
 /**
+ * The animation whose first frame a character stands in; `None` for
+ * anything else, or an actor without a known one.
+ */
+clip: string | null; 
+/**
  * What could not be resolved (shown in the log).
  */
 notes: string[] }
@@ -327,7 +332,15 @@ skeleton: string | null; attachments: SceneAttachment[]; palette: [ScenePaletteE
 /**
  * The palette's logo, when it has one.
  */
-palette_decal: ScenePaletteDecal | null }
+palette_decal: ScenePaletteDecal | null; 
+/**
+ * Zones of this item's own pieces ([`SubmeshInfo::zone`]) that
+ * something worn over it covers, so they are not drawn; filled by
+ * [`SceneItem::dress`].
+ * 
+ * [`SubmeshInfo::zone`]: crate::SubmeshInfo::zone
+ */
+hidden_zones: number[] }
 
 export type ScenePiece = { geometry: string; 
 /**
@@ -373,7 +386,14 @@ color: [number, number, number] }
 
 export type SubMaterialInfo = { name: string; shader: string; features: string[]; diffuse: [number, number, number]; specular: [number, number, number]; emissive: [number, number, number]; opacity: number; shininess: number; alpha_test: number; textures: TextureSlot[]; layers: LayerInfo[]; params: ([string, string])[] }
 
-export type SubmeshInfo = { material: number; node: number | null; first_index: number; index_count: number }
+export type SubmeshInfo = { material: number; node: number | null; first_index: number; index_count: number; 
+/**
+ * The body zone a worn piece covers, as [`ScenePart::hidden_zones`]
+ * names it.
+ * 
+ * [`ScenePart::hidden_zones`]: crate::ScenePart::hidden_zones
+ */
+zone: number | null }
 
 /**
  * Where a baked panorama is: a file inside an object container.

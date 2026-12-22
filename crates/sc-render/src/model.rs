@@ -56,6 +56,11 @@ pub struct SubmeshInfo {
     pub node: Option<u32>,
     pub first_index: u32,
     pub index_count: u32,
+    /// The body zone a worn piece covers, as [`ScenePart::hidden_zones`]
+    /// names it.
+    ///
+    /// [`ScenePart::hidden_zones`]: crate::ScenePart::hidden_zones
+    pub zone: Option<u32>,
 }
 
 impl Model {
@@ -149,6 +154,7 @@ impl Model {
                 .map(|s| SubmeshInfo {
                     material: s.material as u32,
                     node: s.node.map(|n| n as u32),
+                    zone: s.zone,
                     first_index: s.first_index,
                     index_count: s.index_count,
                 })

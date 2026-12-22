@@ -72,6 +72,7 @@ export function tauriSource(install?: string): RenderSource {
 			return { info, buffer: await fetchBytes(url('model', { path: level ? `${path}@${level}` : path, ...from })) };
 		},
 		material: (path) => invoke<MaterialInfo>('plugin:sc-render|load_material', { path, ...from }),
+		pose: (skeleton, clip) => invoke<BoneInfo[]>('plugin:sc-render|load_pose', { skeleton, clip, ...from }),
 		skeleton: (path) => invoke<BoneInfo[]>('plugin:sc-render|load_skeleton', { path, ...from }),
 		async texture(path: string, kind: DecodeKind, max: number): Promise<TextureData> {
 			const buf = await fetchBytes(url('texture', { path, kind, max, ...from }));

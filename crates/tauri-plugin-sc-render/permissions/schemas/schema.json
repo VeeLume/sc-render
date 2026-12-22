@@ -331,6 +331,18 @@
           "markdownDescription": "Denies the load_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the load_pose command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-pose",
+          "markdownDescription": "Enables the load_pose command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_pose command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-pose",
+          "markdownDescription": "Denies the load_pose command without any pre-configured scope."
+        },
+        {
           "description": "Enables the load_skeleton command without any pre-configured scope.",
           "type": "string",
           "const": "allow-load-skeleton",
@@ -343,10 +355,10 @@
           "markdownDescription": "Denies the load_skeleton command without any pre-configured scope."
         },
         {
-          "description": "Load models, materials, skeletons and holograms; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-holo`",
+          "description": "Load models, materials, skeletons, poses and holograms; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Load models, materials, skeletons and holograms; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-holo`"
+          "markdownDescription": "Load models, materials, skeletons, poses and holograms; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`"
         }
       ]
     }

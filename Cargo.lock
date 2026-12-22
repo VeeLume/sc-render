@@ -3549,6 +3549,7 @@ dependencies = [
  "sc-items",
  "sc-items-visuals",
  "serde",
+ "serde_json",
  "specta",
  "specta-typescript",
  "thiserror 2.0.21",

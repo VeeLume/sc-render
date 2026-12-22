@@ -11,7 +11,7 @@ use sc_extract::{
     AssetConfig, AssetData, CharacterDefinition, CrcIndex, Datacore, Guid, RecordCollection,
 };
 use sc_items::Items;
-use sc_items_visuals::{Attached, InventoryView, Palettes, Scene, Visual, Visuals};
+use sc_items_visuals::{Attached, Garments, InventoryView, Palettes, Scene, Visual, Visuals};
 use sc_render::{Assets, Fallback, Pose, SceneItem, ShipScene};
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,7 @@ pub struct Catalog {
     items: Items,
     visuals: Visuals,
     palettes: Palettes,
+    garments: Garments,
     view: InventoryView,
     crcs: CrcIndex,
     /// Display name, else record name, per item.
@@ -121,6 +122,7 @@ impl Catalog {
         let items = Items::build(datacore.records());
         let visuals = Visuals::build(&datacore, &items);
         let palettes = Palettes::build(&datacore);
+        let garments = Garments::build(&datacore, &items);
         let view = InventoryView::build(&datacore);
         let crcs = CrcIndex::from_datacore(&datacore);
         let mut records = HashMap::new();
@@ -149,6 +151,7 @@ impl Catalog {
             items,
             visuals,
             palettes,
+            garments,
             view,
             crcs,
             labels,
@@ -336,7 +339,7 @@ impl Catalog {
                 |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
             )
             .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry path")))?;
-        Ok(SceneItem::new(
+        let mut cell = SceneItem::new(
             &scene,
             item,
             visual,
@@ -349,7 +352,11 @@ impl Catalog {
                     .cloned()
                     .unwrap_or_else(|| g.to_string())
             },
-        ))
+        );
+        if scene.is_character() {
+            cell.dress(&self.garments);
+        }
+        Ok(cell)
     }
 
     /// Resolve a Starlume `inventory.json` dump: class CRCs to items, port

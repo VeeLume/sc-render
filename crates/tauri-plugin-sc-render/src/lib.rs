@@ -11,6 +11,7 @@
 //! Capabilities: `sc-render:default`. Commands (`plugin:sc-render|…`):
 //! `load_model { path, level? }` → `ModelInfo`, `load_material { path }` →
 //! `MaterialInfo`, `load_skeleton { path }` → `BoneInfo[]`,
+//! `load_pose { skeleton, clip }` → `BoneInfo[]`,
 //! `load_holo { root, request? }` → `HoloInfo` (its buffer is the `model` route
 //! with `path` = `HoloInfo.path`).
 //! Scheme routes:
@@ -54,6 +55,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             load_model,
             load_material,
             load_skeleton,
+            load_pose,
             load_holo
         ])
         .register_asynchronous_uri_scheme_protocol("scr", protocol)
@@ -498,6 +500,21 @@ async fn load_skeleton(
 ) -> Result<Vec<BoneInfo>, String> {
     let assets = state.requested(install.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || assets.skeleton(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// A skeleton's bones at the first frame of an animation.
+#[tauri::command]
+async fn load_pose(
+    state: State<'_, RenderState>,
+    skeleton: String,
+    clip: String,
+    install: Option<String>,
+) -> Result<Vec<BoneInfo>, String> {
+    let assets = state.requested(install.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || assets.pose(&skeleton, &clip))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

@@ -184,7 +184,7 @@ export class Cell {
 		for (const n of fx.notes) log.push(`note: ${n}`);
 		const rig = new CharacterRig(this.lib, fx.root);
 		const character = !!fx.root.skeleton?.toLowerCase().endsWith('.chr') && fx.root.pieces.length === 0;
-		await rig.init(pose ?? character);
+		await rig.init(pose ?? character, fx.clip);
 		for (const n of rig.notes) log.push(`pose: ${n}`);
 		const model = await buildItem(this.lib, fx.root, log, 0, rig, looks, new Map());
 
@@ -485,8 +485,8 @@ class CharacterRig {
 		walk(root);
 	}
 
-	/** Load the base skeleton and pose it (`pose`: the natural standing pose). */
-	async init(pose: boolean) {
+	/** Load the base skeleton and, with `pose`, stand it up: as in `clip`, else by hand. */
+	async init(pose: boolean, clip: string | null = null) {
 		const chr = this.root.skeleton;
 		if (!pose || !chr?.toLowerCase().endsWith('.chr')) return;
 		const bones = await this.lib.skeleton(chr);
@@ -496,7 +496,16 @@ class CharacterRig {
 			this.base.set(b.name.toLowerCase(), { bind: boneMatrix(b), parent });
 			this.posedBase.set(b.name.toLowerCase(), boneMatrix(b));
 		}
-		this.notes = standingPose(this.base, this.posedBase);
+		const stand = clip
+			? await this.lib.source.pose?.(chr, clip).catch((e: unknown) => {
+					this.notes.push(`${clip}: ${e}`);
+					return undefined;
+				})
+			: undefined;
+		if (stand?.length) {
+			for (const b of stand) this.posedBase.set(b.name.toLowerCase(), boneMatrix(b));
+			this.notes.push(clip!);
+		} else this.notes.push(...standingPose(this.base, this.posedBase));
 		this.posing = true;
 	}
 
@@ -666,7 +675,7 @@ async function buildItem(
 			character.posing && info.joints_offset != null && piece.geometry.toLowerCase().endsWith('.skin')
 				? { bones: await character.skinBones(piece.geometry), rig: character }
 				: undefined;
-		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, palette, look, skin));
+		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, palette, look, skin, item.hidden_zones));
 	}
 	if (!item.attachments.length) return group;
 	const bones = item.skeleton ? await lib.skeleton(item.skeleton) : [];
@@ -777,7 +786,9 @@ async function buildModel(
 	log: string[],
 	palette?: Palette,
 	look?: PartLook,
-	skin?: SkinBinding
+	skin?: SkinBinding,
+	/** Zones that something worn covers (`ScenePart.hidden_zones`). */
+	hidden: number[] = []
 ) {
 	const n = info.vertex_count;
 	const geomAttrs: Record<string, THREE.BufferAttribute> = {
@@ -831,6 +842,7 @@ async function buildModel(
 	const materialCache = new Map<number, Promise<THREE.Material | null>>();
 	let skipped = 0;
 	for (const sm of info.submeshes) {
+		if (sm.zone != null && hidden.includes(sm.zone)) continue;
 		const sub = subs[sm.material];
 		if (!materialCache.has(sm.material)) {
 			materialCache.set(sm.material, sub ? buildMaterial(lib, sub, palette, look) : Promise.resolve(null));

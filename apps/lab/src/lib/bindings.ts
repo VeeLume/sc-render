@@ -410,6 +410,11 @@ aspect: number;
  */
 grid: [number, number] | null; 
 /**
+ * The animation whose first frame a character stands in; `None` for
+ * anything else, or an actor without a known one.
+ */
+clip: string | null; 
+/**
  * What could not be resolved (shown in the log).
  */
 notes: string[] }
@@ -461,7 +466,15 @@ skeleton: string | null; attachments: SceneAttachment[]; palette: [ScenePaletteE
 /**
  * The palette's logo, when it has one.
  */
-palette_decal: ScenePaletteDecal | null }
+palette_decal: ScenePaletteDecal | null; 
+/**
+ * Zones of this item's own pieces ([`SubmeshInfo::zone`]) that
+ * something worn over it covers, so they are not drawn; filled by
+ * [`SceneItem::dress`].
+ * 
+ * [`SubmeshInfo::zone`]: crate::SubmeshInfo::zone
+ */
+hidden_zones: number[] }
 export type ScenePiece = { geometry: string; 
 /**
  * `None`: the geometry's own `MtlName`.

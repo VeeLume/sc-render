@@ -49,6 +49,11 @@ export interface RenderSource {
 	material(path: string): Promise<MaterialInfo>;
 	/** A `.chr` or `.skin`'s bones, model space. */
 	skeleton(path: string): Promise<BoneInfo[]>;
+	/**
+	 * A skeleton's bones at the first frame of an animation (`SceneItem.clip`).
+	 * A source without it gives characters a simpler standing pose.
+	 */
+	pose?(skeleton: string, clip: string): Promise<BoneInfo[]>;
 	/** A texture, its largest level no wider or taller than `max`. */
 	texture(path: string, kind: DecodeKind, max: number): Promise<TextureData>;
 	/** The LayerBlend hue-shift lookup table (8 x 8 x 16). */

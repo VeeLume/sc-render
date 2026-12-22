@@ -19,8 +19,8 @@ pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloReques
 pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use scene::{
-    Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteEntry, ScenePart,
-    ScenePiece,
+    Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteDecal,
+    ScenePaletteEntry, ScenePart, ScenePiece,
 };
 pub use ship::{InteriorBrush, NodePart, ShipScene};
 pub use texture::{Mip, Rgba, TextureKind, Volume};
@@ -119,6 +119,28 @@ impl Assets {
                 parent: b.parent.map(|p| p as u32),
                 position: b.position,
                 rotation: b.rotation,
+            })
+            .collect())
+    }
+
+    /// [`skeleton`](Self::skeleton) at the first frame of an animation
+    /// (`.caf`): the same bones, moved. Bones the clip leaves out keep their
+    /// place relative to their parent.
+    pub fn pose(&self, skeleton: &str, clip: &str) -> Result<Vec<BoneInfo>> {
+        let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
+        let clips = sc_extract::AnimationClips::read(&self.source, clip)?;
+        let mut pose = sc_extract::Pose::new(&s);
+        if let Some(clip) = clips.clips.first() {
+            pose.apply(clip, 0.0, 1.0);
+        }
+        Ok(s.bones
+            .into_iter()
+            .zip(pose.model_space())
+            .map(|(b, at)| BoneInfo {
+                name: b.name,
+                parent: b.parent.map(|p| p as u32),
+                position: at.position,
+                rotation: at.rotation,
             })
             .collect())
     }

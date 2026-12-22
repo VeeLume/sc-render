@@ -511,7 +511,8 @@ export class ShipView {
 				skeleton: null,
 				attachments: [],
 				palette: null,
-				palette_decal: null
+				palette_decal: null,
+				hidden_zones: []
 			};
 			const source = await buildScene(this.libraryOf(ship), part, quiet).catch((e) => {
 				log.push(`interior ${geometry}: ${e}`);

@@ -9,7 +9,8 @@ crates/sc-render/                GPU prep: models packed for upload, .mtl as dat
                                  (mips, normal / gloss packing), hue LUT, skeletons; the
                                  SceneItem / ShipScene contracts and their builders from
                                  holotable's scene.
-crates/tauri-plugin-sc-render/   Commands (load_model / load_material / load_skeleton) and the
+crates/tauri-plugin-sc-render/   Commands (load_model / load_material / load_skeleton /
+                                 load_pose) and the
                                  `scr` byte scheme; `RenderState::evict` for a resident host.
                                  Capability `sc-render:default`.
 packages/sc-render/              @veelume/sc-render: Cell (items: materials, posing, capture)

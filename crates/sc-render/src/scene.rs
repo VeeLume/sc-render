@@ -4,9 +4,11 @@
 //! how to pose what the view has no orientation for ([`Fallback`]) and how
 //! records are named in the log.
 
-use sc_extract::Guid;
+use sc_extract::{Guid, RecordCollection};
 use sc_items::Item;
-use sc_items_visuals::{InventoryView, Palette, Part, Scene, SceneNote, Visual};
+use sc_items_visuals::{
+    Garments, InventoryView, Outfit, Palette, Part, Scene, SceneNote, Visual, ZoneState,
+};
 use serde::{Deserialize, Serialize};
 
 /// An item to draw in one cell.
@@ -25,6 +27,9 @@ pub struct SceneItem {
     pub aspect: f32,
     /// The inventory cell in grid units (width, height), when the item has one.
     pub grid: Option<[u32; 2]>,
+    /// The animation whose first frame a character stands in; `None` for
+    /// anything else, or an actor without a known one.
+    pub clip: Option<String>,
     /// What could not be resolved (shown in the log).
     pub notes: Vec<String>,
 }
@@ -46,6 +51,12 @@ pub struct ScenePart {
     pub palette: Option<[ScenePaletteEntry; 3]>,
     /// The palette's logo, when it has one.
     pub palette_decal: Option<ScenePaletteDecal>,
+    /// Zones of this item's own pieces ([`SubmeshInfo::zone`]) that
+    /// something worn over it covers, so they are not drawn; filled by
+    /// [`SceneItem::dress`].
+    ///
+    /// [`SubmeshInfo::zone`]: crate::SubmeshInfo::zone
+    pub hidden_zones: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,12 +209,75 @@ impl SceneItem {
             rig,
             aspect: visual.grid.map_or(1.0, |[w, h]| w as f32 / h as f32),
             grid: visual.grid,
+            clip: scene
+                .is_character()
+                .then(|| scene.root.skeleton.as_deref().and_then(standing_clip))
+                .flatten()
+                .map(str::to_string),
             notes,
         }
+    }
+
+    /// Hide what the worn items cover, by the game's own rule: the pieces of
+    /// lower layers ([`Garments::outfit`]) and the items on ports a garment
+    /// hides outright (a closed helmet the head). For a character with everything it
+    /// wears attached; without this every layer is drawn. A piece whose rule
+    /// has conditions stays.
+    pub fn dress(&mut self, garments: &Garments) {
+        let mut worn = Vec::new();
+        self.root.walk(&mut |p| worn.extend(p.guid.parse::<Guid>()));
+        let outfit = garments.outfit(&worn);
+        let hidden_ports: Vec<String> = worn
+            .iter()
+            .filter_map(|g| garments.get(g))
+            .flat_map(|g| g.hidden_ports.iter().map(|p| p.to_ascii_lowercase()))
+            .collect();
+        self.root.cover(&outfit, &hidden_ports, &mut self.notes);
+    }
+}
+
+/// The game's own idle stand, unarmed, for the two player skeletons.
+fn standing_clip(skeleton: &str) -> Option<&'static str> {
+    let s = skeleton.to_ascii_lowercase();
+    if s.ends_with("bhm_skeleton_v7.chr") {
+        Some(
+            "animations/characters/human/male_v7/locomotion_sets/noweapon/nw_neutral_stand_idle_base_static.caf",
+        )
+    } else if s.ends_with("bhf_skeleton_v2.chr") {
+        Some(
+            "animations/characters/human/female_v2/locomotion_sets/noweapon/nw_neutral_stand_idle_base_static.caf",
+        )
+    } else {
+        None
     }
 }
 
 impl ScenePart {
+    fn walk(&self, f: &mut impl FnMut(&Self)) {
+        f(self);
+        for a in &self.attachments {
+            a.part.walk(f);
+        }
+    }
+
+    fn cover(&mut self, outfit: &Outfit, hidden_ports: &[String], notes: &mut Vec<String>) {
+        if let Ok(guid) = self.guid.parse::<Guid>() {
+            self.hidden_zones = outfit.zones_in(&guid, ZoneState::Hidden);
+            self.hidden_zones.sort_unstable();
+        }
+        self.attachments.retain(|a| {
+            let Some(port) = &a.port else { return true };
+            let hidden = hidden_ports.contains(&port.to_ascii_lowercase());
+            if hidden {
+                notes.push(format!("{} on {port}: hidden by the outfit", a.part.record));
+            }
+            !hidden
+        });
+        for a in &mut self.attachments {
+            a.part.cover(outfit, hidden_ports, notes);
+        }
+    }
+
     /// The renderer's view of a part: names for the log, palette as bytes,
     /// a skinned attachment's bone empty.
     pub(crate) fn new(part: &Part, parent: &str, names: &impl Fn(&Guid) -> String) -> Self {
@@ -237,6 +311,7 @@ impl ScenePart {
                 .collect(),
             palette: part.palette.as_ref().map(palette_entries),
             palette_decal: part.palette.as_ref().and_then(palette_decal),
+            hidden_zones: Vec::new(),
             record,
         }
     }
@@ -273,4 +348,87 @@ fn palette_decal(p: &Palette) -> Option<ScenePaletteDecal> {
         texture: p.decal_texture.clone(),
         colors: p.decal_colors,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sc_extract::zone_hash;
+
+    fn guid(n: u8) -> String {
+        format!("00000000-0000-0000-0000-0000000000{n:02x}")
+    }
+
+    fn part(n: u8, attachments: Vec<(&str, ScenePart)>) -> ScenePart {
+        ScenePart {
+            record: format!("item {n}"),
+            guid: guid(n),
+            pieces: Vec::new(),
+            skeleton: None,
+            attachments: attachments
+                .into_iter()
+                .map(|(port, part)| SceneAttachment {
+                    bone: String::new(),
+                    offset_position: [0.0; 3],
+                    offset_rotation: [0.0, 0.0, 0.0, 1.0],
+                    item_helper: None,
+                    port: Some(port.to_string()),
+                    part,
+                })
+                .collect(),
+            palette: None,
+            palette_decal: None,
+            hidden_zones: Vec::new(),
+        }
+    }
+
+    fn garments(items: &[(u8, i32, &[&str])]) -> Garments {
+        let by_guid: serde_json::Map<_, _> = items
+            .iter()
+            .map(|(n, layer, ports)| {
+                let zone = serde_json::json!({
+                    "zone": "hips_zone", "hash": zone_hash("hips_zone"), "layer": layer,
+                    "visible_layers": [], "conditions": [], "hide_in_first_person": false,
+                });
+                let garment = serde_json::json!({ "zones": [zone], "hidden_ports": ports });
+                (guid(*n), garment)
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({ "by_guid": by_guid })).expect("garments")
+    }
+
+    #[test]
+    fn an_outfit_hides_what_it_covers() {
+        // A body (1) with a head whose hair is 3, a suit (2) and a helmet (4).
+        let head = part(5, vec![("Hair_ItemPort", part(3, vec![]))]);
+        let root = part(
+            1,
+            vec![
+                ("Head_ItemPort", head),
+                ("Armor_Undersuit", part(2, vec![])),
+                ("Armor_Helmet", part(4, vec![])),
+            ],
+        );
+        let mut cell = SceneItem {
+            id: String::new(),
+            label: String::new(),
+            root,
+            offset: [0.0; 3],
+            elevation: 0.0,
+            rig: Vec::new(),
+            aspect: 1.0,
+            grid: None,
+            clip: None,
+            notes: Vec::new(),
+        };
+        cell.dress(&garments(&[
+            (1, 0, &[]),
+            (2, 1, &[]),
+            (4, 0, &["hair_itemport"]),
+        ]));
+        assert_eq!(cell.root.hidden_zones, [zone_hash("hips_zone")]);
+        assert!(cell.root.attachments[1].part.hidden_zones.is_empty());
+        assert!(cell.root.attachments[0].part.attachments.is_empty());
+        assert_eq!(cell.notes.len(), 1);
+    }
 }
