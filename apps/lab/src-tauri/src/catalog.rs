@@ -88,6 +88,24 @@ pub async fn item_scene(
     .await
 }
 
+/// A shop mannequin wearing `worn` (item GUIDs, in any order).
+#[tauri::command]
+#[specta::specta]
+pub async fn mannequin_scene(
+    app: AppHandle,
+    body: Body,
+    worn: Vec<String>,
+) -> Result<SceneItem, String> {
+    blocking(move || {
+        let catalog = wait(&app)?;
+        let assets = app.sc_render().assets()?;
+        catalog
+            .mannequin(&assets, body, &worn)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// The locations a ship can be shown in: id and label.
 #[tauri::command]
 #[specta::specta]

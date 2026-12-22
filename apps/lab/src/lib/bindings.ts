@@ -76,6 +76,17 @@ async itemScene(guid: string, children: ChildSpec[] | null, body: Body | null) :
 }
 },
 /**
+ * A shop mannequin wearing `worn` (item GUIDs, in any order).
+ */
+async mannequinScene(body: Body, worn: string[]) : Promise<Result<SceneItem, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mannequin_scene", { body, worn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A Starlume inventory dump, resolved; by default the dev build's
  * `%APPDATA%/starlume-dev/dossier/inventory.json`.
  */

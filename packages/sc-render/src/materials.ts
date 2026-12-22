@@ -244,9 +244,14 @@ function srgb(c: [number, number, number]): THREE.Color {
 	return new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 }
 
-/** Whether a submaterial's surface is drawn (proxies are not). */
+/**
+ * Whether a submaterial's surface is drawn: proxies are not, nor the sheets the
+ * game paints its live interface on (a mobiGlas's projected screen), which
+ * would be blank white.
+ */
 function isDrawn(s: SubMaterialInfo): boolean {
-	return !NO_DRAW.has(s.shader) && !s.name.startsWith('$');
+	const liveScreen = s.shader === 'UIPlane' && s.textures.some((t) => t.file === '$RenderToTexture');
+	return !NO_DRAW.has(s.shader) && !s.name.startsWith('$') && !liveScreen;
 }
 
 /** One submaterial; `null` for parts that are not drawn (proxies). */

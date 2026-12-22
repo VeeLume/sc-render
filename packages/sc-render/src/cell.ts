@@ -522,6 +522,21 @@ class CharacterRig {
 		return undefined;
 	}
 
+	/**
+	 * Where a bone is before posing: the base skeleton's word, else the first
+	 * worn skin's that has it. A skin's own copy may differ (the female heads'
+	 * trapezius bones, by 1 cm and a half turn), but its vertices are authored
+	 * to meet the others' on the shared skeleton: binding to the skin's copy
+	 * tore the neck from the body by up to 2 cm.
+	 */
+	async rest(name: string): Promise<THREE.Matrix4 | null> {
+		const key = name.toLowerCase();
+		const base = this.base.get(key);
+		if (base) return base.bind.clone();
+		const added = await this.find(key);
+		return added ? boneMatrix(added) : null;
+	}
+
 	/** The posed model-space matrix of a bone (base or added); `null` if unknown. */
 	posed(name: string): Promise<THREE.Matrix4 | null> {
 		return this.posedChain(name.toLowerCase(), new Set());
@@ -549,8 +564,8 @@ class CharacterRig {
 			if (!parent || !parentKey || seen.has(parentKey)) return boneMatrix(b);
 			const parentPosed = this.posedBase.get(parentKey) ?? (await this.posedChain(parentKey, seen));
 			if (!parentPosed) return boneMatrix(b);
-			// Keep its bind offset from the parent.
-			const local = boneMatrix(parent).invert().multiply(boneMatrix(b));
+			// Keep its bind offset from where the parent rests.
+			const local = ((await this.rest(parentKey)) ?? boneMatrix(parent)).invert().multiply(boneMatrix(b));
 			return parentPosed.clone().multiply(local);
 		}
 		return null;
@@ -807,7 +822,7 @@ async function buildModel(
 		geomAttrs.skinIndex = new THREE.BufferAttribute(new Uint16Array(buf, info.joints_offset, n * 4), 4);
 		geomAttrs.skinWeight = new THREE.BufferAttribute(new Uint8Array(buf, info.weights_offset, n * 4), 4, true);
 		// The skin's bones, placed where the rig poses them; inverse binds
-		// from the skin's own bind pose. Bones outside the scene graph keep
+		// from where the rig rests them. Bones outside the scene graph keep
 		// the matrixWorld set here.
 		const bones = await Promise.all(
 			skin.bones.map(async (b) => {
@@ -820,7 +835,7 @@ async function buildModel(
 		);
 		skeleton = new THREE.Skeleton(
 			bones,
-			skin.bones.map((b) => boneMatrix(b).invert())
+			await Promise.all(skin.bones.map(async (b) => ((await skin.rig.rest(b.name)) ?? boneMatrix(b)).invert()))
 		);
 	}
 
@@ -839,15 +854,19 @@ async function buildModel(
 		(p != null && nodes[p] ? nodes[p] : root).add(o);
 	});
 
+	// A file that is one material, not a list (its only entry has no name),
+	// covers the whole mesh, whatever its submeshes are numbered.
+	const single = subs.length === 1 && !subs[0].name ? subs[0] : null;
 	const materialCache = new Map<number, Promise<THREE.Material | null>>();
 	let skipped = 0;
 	for (const sm of info.submeshes) {
 		if (sm.zone != null && hidden.includes(sm.zone)) continue;
-		const sub = subs[sm.material];
-		if (!materialCache.has(sm.material)) {
-			materialCache.set(sm.material, sub ? buildMaterial(lib, sub, palette, look) : Promise.resolve(null));
+		const sub = single ?? subs[sm.material];
+		const id = single ? 0 : sm.material;
+		if (!materialCache.has(id)) {
+			materialCache.set(id, sub ? buildMaterial(lib, sub, palette, look) : Promise.resolve(null));
 		}
-		const material = await materialCache.get(sm.material)!;
+		const material = await materialCache.get(id)!;
 		if (!material) {
 			skipped++;
 			continue;

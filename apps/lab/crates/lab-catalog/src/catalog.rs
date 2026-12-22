@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use sc_extract::{
     AssetConfig, AssetData, CharacterDefinition, CrcIndex, Datacore, Guid, RecordCollection,
 };
-use sc_items::Items;
+use sc_items::{Item, Items};
 use sc_items_visuals::{Attached, Garments, InventoryView, Palettes, Scene, Visual, Visuals};
-use sc_render::{Assets, Fallback, Pose, SceneItem, ShipScene};
+use sc_render::{Assets, Fallback, Mannequin, Pose, SceneItem, ShipScene, mannequin_scene};
 use serde::{Deserialize, Serialize};
 
 use crate::ships::{
@@ -339,24 +339,52 @@ impl Catalog {
                 |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
             )
             .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry path")))?;
-        let mut cell = SceneItem::new(
-            &scene,
-            item,
-            visual,
-            &self.view,
-            &FALLBACK,
-            self.label(&guid),
-            |g| {
-                self.records
-                    .get(g)
-                    .cloned()
-                    .unwrap_or_else(|| g.to_string())
-            },
+        Ok(self.cell(&scene, item, visual, self.label(&guid)))
+    }
+
+    /// A shop mannequin wearing `worn` (item GUIDs, in any order). What does
+    /// not fit is named in the notes.
+    pub fn mannequin(&self, assets: &Assets, body: Body, worn: &[String]) -> Result<SceneItem> {
+        let worn = worn
+            .iter()
+            .map(|g| parse_guid(g))
+            .collect::<Result<Vec<_>>>()?;
+        let missing = || Error::Catalog("the game data has no mannequin".into());
+        let Mannequin { scene, left_out } = mannequin_scene(
+            &self.visuals,
+            &self.palettes,
+            &self.items,
+            body.into(),
+            &worn,
+            |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
+        )
+        .ok_or_else(missing)?;
+        let actor = scene.root.item.ok_or_else(missing)?;
+        let (item, visual) = self
+            .items
+            .get(&actor)
+            .zip(self.visuals.get(&actor))
+            .ok_or_else(missing)?;
+        let mut cell = self.cell(&scene, item, visual, "Mannequin".into());
+        cell.notes.extend(
+            left_out
+                .iter()
+                .map(|g| format!("{}: no place for it on the mannequin", self.label(g))),
         );
+        Ok(cell)
+    }
+
+    fn cell(&self, scene: &Scene, item: &Item, visual: &Visual, label: String) -> SceneItem {
+        let mut cell = SceneItem::new(scene, item, visual, &self.view, &FALLBACK, label, |g| {
+            self.records
+                .get(g)
+                .cloned()
+                .unwrap_or_else(|| g.to_string())
+        });
         if scene.is_character() {
             cell.dress(&self.garments);
         }
-        Ok(cell)
+        cell
     }
 
     /// Resolve a Starlume `inventory.json` dump: class CRCs to items, port
