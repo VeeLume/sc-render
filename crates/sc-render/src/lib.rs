@@ -16,7 +16,7 @@ mod ship;
 mod texture;
 
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};
-pub use location::{Location, LocationLight, Star, Surroundings, SurroundingsRef};
+pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use scene::{
     Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteEntry, ScenePart,

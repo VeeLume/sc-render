@@ -42,10 +42,18 @@ pub struct SurroundingsRef {
     pub file: String,
     /// What the light it gives is scaled by; the picture itself is not.
     pub intensity: f32,
-    /// How far above the floor it was captured; `None` where there is none.
-    pub height: Option<f32>,
-    /// How far it is to the walls.
-    pub radius: f32,
+    /// The room it shows; `None` in space.
+    pub room: Option<Room>,
+}
+
+/// A room as a box, metres from where its panorama was captured.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Room {
+    /// The left and back walls and the floor.
+    pub min: [f32; 3],
+    /// The right and front walls and the ceiling.
+    pub max: [f32; 3],
 }
 
 #[derive(Debug, Clone, Serialize)]

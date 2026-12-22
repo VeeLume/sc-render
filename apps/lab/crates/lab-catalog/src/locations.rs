@@ -5,7 +5,7 @@
 //! belongs in sc-holotable once it has settled.
 
 use sc_extract::object_container::{self, Socpak, XmlNode};
-use sc_render::{Assets, Location, LocationLight, Star, SurroundingsRef};
+use sc_render::{Assets, Location, LocationLight, Room, Star, SurroundingsRef};
 
 use crate::{Error, Result};
 
@@ -16,9 +16,10 @@ struct Place {
     container: &'static str,
     /// The name of the probe that holds the panorama.
     probe: &'static str,
-    /// How far the floor is below it, judged by eye where the container does
-    /// not say; `None` in space.
-    height: Option<f32>,
+    /// The room around the probe; `None` in space. Measured from the meshes
+    /// placed in the container (the probe's own box is where its light
+    /// applies, and is larger).
+    room: Option<Room>,
     star: Option<Star>,
 }
 
@@ -36,7 +37,10 @@ const PLACES: &[Place] = &[
         label: "Hangar",
         container: "objectcontainers/pu/loc/mod/common/hangar/util_a/hangar_xltop_001.socpak",
         probe: "cm_hangar_xltop_main_probe-001",
-        height: Some(46.25),
+        room: Some(Room {
+            min: [-174.0, -250.0, -46.25],
+            max: [49.0, 79.5, 71.6],
+        }),
         star: None,
     },
     Place {
@@ -44,7 +48,10 @@ const PLACES: &[Place] = &[
         label: "Self-Land hangar",
         container: "objectcontainers/pu/hangars/selfland/hangar_selfland_single.socpak",
         probe: "global_probe",
-        height: Some(10.0),
+        room: Some(Room {
+            min: [-34.5, -63.0, -18.0],
+            max: [26.5, 58.5, 19.0],
+        }),
         star: None,
     },
     Place {
@@ -52,7 +59,10 @@ const PLACES: &[Place] = &[
         label: "Aeroview hangar",
         container: "objectcontainers/pu/hangars/aeroview/hangar_aeroview_single.socpak",
         probe: "Probe_HangarMain",
-        height: Some(25.0),
+        room: Some(Room {
+            min: [-35.5, -73.0, -17.0],
+            max: [35.5, 70.5, 13.5],
+        }),
         star: None,
     },
     Place {
@@ -60,7 +70,10 @@ const PLACES: &[Place] = &[
         label: "Idris flight deck",
         container: "objectcontainers/ships/aegs/idris/base_int_hangar_main.socpak",
         probe: "aegs_idris_ld_hngr_a-001",
-        height: Some(5.8),
+        room: Some(Room {
+            min: [-18.0, -91.5, -5.8],
+            max: [18.0, 9.4, 5.5],
+        }),
         star: None,
     },
     Place {
@@ -68,7 +81,7 @@ const PLACES: &[Place] = &[
         label: "Space near ArcCorp",
         container: "objectcontainers/pu/system/stanton/lagrangepoints/stanton3_l1.socpak",
         probe: "cm_lagrange_s3_l1_cubemap-002",
-        height: None,
+        room: None,
         star: Some(STAR),
     },
     Place {
@@ -76,7 +89,7 @@ const PLACES: &[Place] = &[
         label: "Space in Pyro",
         container: "objectcontainers/pu/system/pyro/lagrangepoints/pyro5_l2.socpak",
         probe: "cm_pyro5_l2_stn_ext_bkd-001",
-        height: None,
+        room: None,
         star: Some(STAR),
     },
 ];
@@ -130,13 +143,12 @@ pub fn location(assets: &Assets, id: &str) -> Result<Location> {
         id: place.id.into(),
         label: place.label.into(),
         star: place.star,
-        lights: strongest(&found.lamps, &probe, place.height.unwrap_or(0.0)),
+        lights: strongest(&found.lamps, &probe, place.room.map_or(0.0, |r| -r.min[2])),
         surroundings: SurroundingsRef {
             container: place.container.into(),
             file,
             intensity: probe.intensity,
-            height: place.height,
-            radius: probe.size[0].min(probe.size[1]) / 2.0,
+            room: place.room,
         },
     })
 }
@@ -167,7 +179,6 @@ struct Probe {
     position: [f64; 3],
     /// Its axes, which are the panorama's.
     turn: [f32; 4],
-    size: [f32; 3],
     intensity: f32,
     texture: String,
 }
@@ -215,11 +226,9 @@ fn read_light(
     let find = |tag: &str| node.descendants().find(|n| n.tag == tag);
     let name = node.attr("Name").unwrap_or_default();
     if name.eq_ignore_ascii_case(probe_name) {
-        let size = |k: &str| number(find("sizeParams").and_then(|n| n.attr(k)));
         found.probe = Some(Probe {
             position,
             turn,
-            size: [size("sizeX"), size("sizeY"), size("sizeZ")],
             intensity: number(find("defaultState").and_then(|n| n.attr("intensity"))),
             texture: find("miscParams")
                 .and_then(|n| n.attr("cubemapTexture"))
@@ -424,7 +433,6 @@ mod tests {
         Probe {
             position: [0.0; 3],
             turn,
-            size: [10.0; 3],
             intensity: 1.0,
             texture: String::new(),
         }

@@ -669,7 +669,7 @@ export class ShipView {
 		this.scene.environment = place?.environment ?? this.studio?.environment ?? null;
 		this.scene.environmentRotation.copy(place?.rotation ?? new THREE.Euler());
 		this.scene.environmentIntensity = place?.intensity ?? 0.6;
-		if (place?.background) {
+		if (place) {
 			this.scene.background = place.background;
 			this.scene.backgroundRotation.copy(place.rotation);
 		}

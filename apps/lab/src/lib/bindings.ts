@@ -356,6 +356,18 @@ params: ([string, number])[];
  * Named colours, sRGB bytes (`HairDyeColor1`, `EyeColor`).
  */
 colors: ([string, [number, number, number]])[] }
+/**
+ * A room as a box, metres from where its panorama was captured.
+ */
+export type Room = { 
+/**
+ * The left and back walls and the floor.
+ */
+min: [number, number, number]; 
+/**
+ * The right and front walls and the ceiling.
+ */
+max: [number, number, number] }
 export type SceneAttachment = { 
 /**
  * Bone or geometry node; empty for a part skinned to this one's
@@ -553,13 +565,9 @@ file: string;
  */
 intensity: number; 
 /**
- * How far above the floor it was captured; `None` where there is none.
+ * The room it shows; `None` in space.
  */
-height: number | null; 
-/**
- * How far it is to the walls.
- */
-radius: number }
+room: Room | null }
 /**
  * A gun in the weapon list.
  */
