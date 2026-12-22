@@ -64,6 +64,24 @@
 	let sliceAt = $state(0.5);
 	let sliceFlip = $state(false);
 	const applySlice = () => hangar?.setSlice(sliceAxis, sliceAt, sliceFlip);
+	/** The locations to show a ship in, id and label; the picked one, `''` for the studio light. */
+	let places = $state<[string, string][]>([]);
+	const place = storedValue('ships.location', '', (v): v is string => typeof v === 'string');
+	/** What the view was last given, so another ship does not load it again. */
+	let placed: string | null = '';
+	async function applyPlace() {
+		// Only the materials are lit, so nothing is loaded for the other modes.
+		if (!hangar || mode !== 'materials' || place.value === placed) return;
+		placed = place.value;
+		try {
+			const res = placed ? await commands.location(placed) : null;
+			if (res && res.status !== 'ok') throw new Error(res.error);
+			await hangar.view.setLocation(res ? res.data : null);
+		} catch (e) {
+			placed = null;
+			error = String(e);
+		}
+	}
 	/** What a click does. */
 	let tool = $state<'shoot' | 'select'>('shoot');
 
@@ -103,6 +121,7 @@
 			view = res.data;
 			hangar.setHoloOpacity(holoOpacity);
 			await hangar.setMode(mode);
+			await applyPlace();
 			hangar.setBoxes(showBoxes);
 			hangar.setAllBoxes(allBoxes);
 			hangar.setShell(showShell);
@@ -193,6 +212,8 @@
 				listing: s.listing
 			}));
 			if (guns.status === 'ok') weapons = guns.data;
+			const spots = await commands.listLocations();
+			if (spots.status === 'ok') places = spots.data;
 			status = 'ready';
 		})();
 	});
@@ -260,6 +281,7 @@
 									mode = v as ShipMode;
 									busy = true;
 									await hangar?.setMode(mode);
+									await applyPlace();
 									busy = false;
 								}}
 							/>
@@ -272,6 +294,16 @@
 									step={0.01}
 									oninput={() => hangar?.setHoloOpacity(holoOpacity)}
 								/>
+							{:else if mode === 'materials'}
+								<label class="grid gap-1">
+									<span>Light</span>
+									<select class="h-9 rounded-md border bg-background px-2" bind:value={place.value} onchange={applyPlace}>
+										<option value="">Studio</option>
+										{#each places as [id, label] (id)}
+											<option value={id}>{label}</option>
+										{/each}
+									</select>
+								</label>
 							{/if}
 							<label class="flex items-center gap-2">
 								<input type="checkbox" bind:checked={showBoxes} onchange={() => hangar?.setBoxes(showBoxes)} />

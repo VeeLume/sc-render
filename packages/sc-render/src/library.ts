@@ -3,7 +3,7 @@
 // `Library` turns its answers into three.js objects once and shares them
 // between every cell drawing from the same source.
 import * as THREE from 'three';
-import type { BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart } from './types';
+import type { BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart, SurroundingsRef } from './types';
 
 /** Decoded pixels: RGBA8 levels, largest first, each half the one before. */
 export interface TextureData {
@@ -60,6 +60,11 @@ export interface RenderSource {
 	 * read; reading it afterwards throws.
 	 */
 	holo(root: ScenePart, request?: Partial<HoloRequest>): Promise<{ info: HoloInfo; buffer: ArrayBuffer; release?: () => void }>;
+	/**
+	 * A location's panorama: equirectangular, linear half-float RGBA, bottom
+	 * row first. Left out by a source that offers no locations.
+	 */
+	surroundings?(ref: SurroundingsRef): Promise<{ width: number; height: number; data: Uint16Array }>;
 }
 
 /**

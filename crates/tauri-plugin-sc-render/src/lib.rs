@@ -23,6 +23,9 @@
 //!   level's RGBA8, largest first, each half the one before.
 //! - `scr://localhost/hue_lut`: header (width, height, depth as `u32` LE),
 //!   then RGBA8.
+//! - `scr://localhost/surroundings?path=…&file=…`: a `SurroundingsRef`'s
+//!   container and file; header (width, height as `u32` LE), then half-float
+//!   RGBA.
 //!
 //! Every command and route also takes `install`, the
 //! `ShipScene.install` the request is for; without it they read the primary
@@ -569,6 +572,18 @@ fn serve(state: &RenderState, request: &Request<Vec<u8>>) -> Result<Vec<u8>, Str
     }
     let path = query.get("path").ok_or("missing path")?;
     match uri.path() {
+        "/surroundings" => {
+            let file = query.get("file").ok_or("missing file")?;
+            let s = state
+                .requested(install)?
+                .surroundings(path, file)
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::with_capacity(8 + s.data.len());
+            out.extend(s.width.to_le_bytes());
+            out.extend(s.height.to_le_bytes());
+            out.extend_from_slice(&s.data);
+            Ok(out)
+        }
         "/model" => state
             .take_buffer(&buffer_key(install, path))
             .ok_or_else(|| format!("model not loaded: {path}")),

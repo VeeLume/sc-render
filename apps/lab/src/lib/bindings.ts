@@ -122,6 +122,28 @@ async characterLook(path: string) : Promise<Result<CharacterLook, string>> {
 }
 },
 /**
+ * The locations a ship can be shown in: id and label.
+ */
+async listLocations() : Promise<Result<([string, string])[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_locations") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The light at a location.
+ */
+async location(id: string) : Promise<Result<Location, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("location", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The listed player ships and vehicles, by label.
  */
 async listShips() : Promise<Result<ShipSummary[], string>> {
@@ -282,6 +304,33 @@ export type ItemSummary = { guid: string; label: string; record: string;
  * `Type/SubType`.
  */
 kind: string }
+/**
+ * The light at one spot of a location. Positions are metres from the spot
+ * on the floor where the ship stands, in space from the ship's middle; x
+ * right, y forward, z up.
+ */
+export type Location = { id: string; label: string; surroundings: SurroundingsRef; 
+/**
+ * The lamps that reach the spot, strongest there first.
+ */
+lights: LocationLight[]; 
+/**
+ * The system's star, where it shines in.
+ */
+star: Star | null }
+export type LocationLight = { name: string; position: [number, number, number]; 
+/**
+ * Linear RGB.
+ */
+color: [number, number, number]; intensity: number; 
+/**
+ * Nothing is lit beyond it.
+ */
+range: number; 
+/**
+ * Within this distance the light gets no stronger.
+ */
+bulb_radius: number }
 /**
  * A hull mesh node and the damage part it belongs to.
  */
@@ -478,6 +527,39 @@ armor: number;
  * Struck shield face HP ratio, 0..=1 (0 = down).
  */
 shield: number }
+export type Star = { 
+/**
+ * Towards the star.
+ */
+direction: [number, number, number]; 
+/**
+ * Linear RGB, what a white surface facing it reflects.
+ */
+color: [number, number, number] }
+/**
+ * Where a baked panorama is: a file inside an object container.
+ */
+export type SurroundingsRef = { 
+/**
+ * The `.socpak`'s p4k path.
+ */
+container: string; 
+/**
+ * The `_cm.dds` in it.
+ */
+file: string; 
+/**
+ * What the light it gives is scaled by; the picture itself is not.
+ */
+intensity: number; 
+/**
+ * How far above the floor it was captured; `None` where there is none.
+ */
+height: number | null; 
+/**
+ * How far it is to the walls.
+ */
+radius: number }
 /**
  * A gun in the weapon list.
  */

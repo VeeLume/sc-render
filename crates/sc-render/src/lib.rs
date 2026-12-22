@@ -9,12 +9,14 @@
 //! `Data.p4k` at runtime.
 
 mod holo;
+mod location;
 mod model;
 mod scene;
 mod ship;
 mod texture;
 
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};
+pub use location::{Location, LocationLight, Star, Surroundings, SurroundingsRef};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use scene::{
     Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteEntry, ScenePart,

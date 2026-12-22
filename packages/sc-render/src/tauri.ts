@@ -97,6 +97,12 @@ export function tauriSource(install?: string): RenderSource {
 			const view = new DataView(buf);
 			const [width, height, depth] = [0, 4, 8].map((o) => view.getUint32(o, true));
 			return { width, height, depth, data: new Uint8Array(buf, 12) };
+		},
+		async surroundings(ref) {
+			const buf = await fetchBytes(url('surroundings', { path: ref.container, file: ref.file, ...from }));
+			const view = new DataView(buf);
+			const [width, height] = [0, 4].map((o) => view.getUint32(o, true));
+			return { width, height, data: new Uint16Array(buf, 8) };
 		}
 	};
 	sources.set(install, source);

@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import type { BoneInfo, ModelInfo, PartLook, SceneItem, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
 import { Library, type RenderSource } from './library';
-import { buildMaterial } from './materials';
+import { GAME_TONE_MAPPING } from './game-light';
+import { buildMaterial, lightBySurroundings } from './materials';
 /** A tint palette: entries A, B, C. */
 export type Palette = ScenePaletteEntry[];
 
@@ -24,7 +25,7 @@ const FIT = 0.66;
 /** Cryengine Ang3 → matrix Rz·Ry·Rx, which three calls order 'ZYX'. */
 const ang3 = (d: [number, number, number]) => new THREE.Euler(d[0] * DEG, d[1] * DEG, d[2] * DEG, 'ZYX');
 
-export type ToneMap = 'agx' | 'neutral' | 'aces' | 'linear';
+export type ToneMap = 'agx' | 'neutral' | 'aces' | 'linear' | 'game';
 
 /**
  * Calibrated against in-game cells (JS-400, PIPS can): linear tone mapping
@@ -57,7 +58,8 @@ const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
 	agx: THREE.AgXToneMapping,
 	neutral: THREE.NeutralToneMapping,
 	aces: THREE.ACESFilmicToneMapping,
-	linear: THREE.LinearToneMapping
+	linear: THREE.LinearToneMapping,
+	game: GAME_TONE_MAPPING
 };
 
 /** A character's colour overrides by item GUID. */
@@ -380,6 +382,7 @@ export class Cell {
 	}
 
 	render() {
+		lightBySurroundings(false);
 		this.renderer.render(this.scene, this.camera);
 	}
 }

@@ -4,7 +4,9 @@
 	"private": true,
 	"type": "module",
 	"description": "Star Citizen items rendered the way the game's inventory shows them, with three.js",
-	"sideEffects": false,
+	"sideEffects": [
+		"./src/game-light.ts"
+	],
 	"exports": {
 		".": {
 			"types": "./src/index.ts",

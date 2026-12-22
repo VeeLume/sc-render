@@ -14,8 +14,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScene } from './cell';
 import { HOLO_BACKGROUND, HOLO_EDGE, HOLO_GRID, HOLO_HULL, MAX_BLEND, holoMaterial, setHoloOpacity } from './holo';
 import { COARSEST_LEVEL, HoloModel, type HoloDetail } from './holo-model';
+import { GAME_TONE_MAPPING, meter } from './game-light';
 import { Library, type RenderSource } from './library';
-import type { ScenePart, ShipScene } from './types';
+import { LocationRig } from './location';
+import { lightBySurroundings } from './materials';
+import type { Location, ScenePart, ShipScene } from './types';
 
 /**
  * How the ship is drawn: a hologram, its materials, a colour per damage part
@@ -156,7 +159,9 @@ export class ShipView {
 	private frameQueued = false;
 	private textured: TexturedModel | null = null;
 	private texturedBuilding: Promise<void> | null = null;
-	private lit = false;
+	private studio: { lights: THREE.Group; environment: THREE.Texture } | null = null;
+	private location: LocationRig | null = null;
+	private locationRequest = 0;
 	private warmth: { geometry: THREE.BufferGeometry; lines: THREE.Material } | null = null;
 	private litFrame: THREE.LineSegments | null = null;
 
@@ -230,6 +235,7 @@ export class ShipView {
 		if (textured) this.scene.add(textured.root);
 		this.measure();
 		this.buildGrid();
+		this.standInLocation();
 		this.applyMode();
 		this.frame();
 		this.coolShaders();
@@ -384,6 +390,7 @@ export class ShipView {
 		}
 		this.updateInterior();
 		this.cullInterior();
+		this.renderer.shadowMap.needsUpdate = true;
 		this.render();
 	}
 
@@ -396,6 +403,7 @@ export class ShipView {
 		this.camera.far = r * 50;
 		this.camera.updateProjectionMatrix();
 		this.controls.update();
+		this.expose();
 		this.render();
 	}
 
@@ -404,6 +412,7 @@ export class ShipView {
 		const holo = this.holo;
 		holo?.beforeFrame(performance.now());
 		this.fitEdges();
+		lightBySurroundings(this.mode === 'materials' && !!this.location);
 		this.renderer.render(this.scene, this.camera);
 		if (!holo) return;
 		holo.afterFrame(this.camera, this.canvas.clientHeight, this.camera.position.distanceTo(this.controls.target));
@@ -431,7 +440,8 @@ export class ShipView {
 		this.generation++;
 		this.clearModels();
 		this.grid?.dispose();
-		this.scene.environment?.dispose();
+		this.studio?.environment.dispose();
+		this.location?.dispose();
 		this.controls.dispose();
 		this.renderer.dispose();
 		this.renderer.forceContextLoss();
@@ -459,6 +469,12 @@ export class ShipView {
 		this.clipAll(root);
 		const byNode = new Map(ship.node_parts.map((n) => [n.node.toLowerCase(), n.part]));
 		const hull: HullMesh[] = [];
+		root.traverse((o) => {
+			const mesh = o as THREE.Mesh;
+			if (!mesh.isMesh) return;
+			mesh.castShadow = ![mesh.material].flat().some((m) => m.userData.noShadow);
+			mesh.receiveShadow = true;
+		});
 		for (const mesh of byPort(root).get('') ?? []) {
 			let part: string | null = null;
 			for (let p: THREE.Object3D | null = mesh.parent; p && !part; p = p.parent) {
@@ -593,19 +609,83 @@ export class ShipView {
 
 	/** The studio light the materials need; the holo is unlit. */
 	private ensureLit() {
-		if (this.lit) return;
-		this.lit = true;
+		if (this.studio) return;
 		const pmrem = new THREE.PMREMGenerator(this.renderer);
-		this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-		this.scene.environmentIntensity = 0.6;
+		const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 		pmrem.dispose();
-		this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x30343a, 1.2));
+		const lights = new THREE.Group();
+		lights.add(new THREE.HemisphereLight(0xdfe8ff, 0x30343a, 1.2));
 		const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 		sun.position.set(0.4, 0.3, 1);
-		this.scene.add(sun);
+		lights.add(sun);
 		const fill = new THREE.DirectionalLight(0xbfd0ff, 0.6);
 		fill.position.set(-0.6, -0.5, -0.3);
-		this.scene.add(fill);
+		lights.add(fill);
+		this.scene.add(lights);
+		this.studio = { lights, environment };
+	}
+
+	/**
+	 * Show the ship in a location (`materials` mode only), or with `null` in
+	 * the studio light again. Resolves once it is drawn.
+	 */
+	async setLocation(place: Location | null): Promise<void> {
+		const request = ++this.locationRequest;
+		const { source } = this.ship ? this.libraryOf(this.ship) : this.lib;
+		if (place && !source.surroundings) throw new Error('this source has no locations');
+		const image = place && (await source.surroundings!(place.surroundings));
+		if (request !== this.locationRequest || this.disposed) return;
+		if (this.location) {
+			this.scene.remove(this.location.root);
+			this.location.dispose();
+		}
+		this.location = place && image ? new LocationRig(this.renderer, place, image) : null;
+		if (this.location) {
+			this.scene.add(this.location.root);
+			this.standInLocation();
+		}
+		if (this.mode === 'materials' && this.location) {
+			// Every material compiles anew for the first location: side by side,
+			// where the driver can, instead of one by one in the first frame.
+			this.applyLight();
+			await this.renderer.compileAsync(this.scene, this.camera);
+			if (request !== this.locationRequest || this.disposed) return;
+		}
+		this.applyMode();
+	}
+
+	/** Put the location around the ship as it is now. */
+	private standInLocation() {
+		if (this.bounds.isEmpty()) return;
+		this.location?.fit(this.centre, this.radius, this.bounds.min.z);
+	}
+
+	/** The studio's light or the location's, with the exposure and curve that go with it. */
+	private applyLight() {
+		const place = this.mode === 'materials' ? this.location : null;
+		if (this.location) this.location.root.visible = !!place;
+		if (this.mode !== 'holo' && !place) this.ensureLit();
+		if (this.studio) this.studio.lights.visible = !place;
+		this.scene.environment = place?.environment ?? this.studio?.environment ?? null;
+		this.scene.environmentRotation.copy(place?.rotation ?? new THREE.Euler());
+		this.scene.environmentIntensity = place?.intensity ?? 0.6;
+		if (place?.background) {
+			this.scene.background = place.background;
+			this.scene.backgroundRotation.copy(place.rotation);
+		}
+		this.renderer.shadowMap.enabled = !!place;
+		// Nothing moves: the shadow is drawn again only when something changed.
+		this.renderer.shadowMap.autoUpdate = false;
+		this.renderer.shadowMap.needsUpdate = !!place;
+		this.renderer.toneMapping = place ? GAME_TONE_MAPPING : THREE.NeutralToneMapping;
+		this.renderer.toneMappingExposure = 1;
+	}
+
+	/** Expose for the present view, as the game would; kept while orbiting, so the picture does not flicker. */
+	private expose() {
+		if (this.mode !== 'materials' || !this.location) return;
+		lightBySurroundings(true);
+		this.renderer.toneMappingExposure = meter(this.renderer, this.scene, this.camera, this.location.incident);
 	}
 
 	private material(key: string, make: () => THREE.Material): THREE.Material {
@@ -709,7 +789,6 @@ export class ShipView {
 
 	private applyMode() {
 		const holo = this.mode === 'holo';
-		if (!holo) this.ensureLit();
 		this.updateInterior();
 		if (this.holo) {
 			this.holo.root.visible = holo;
@@ -747,6 +826,8 @@ export class ShipView {
 					})
 				);
 		}
+		this.applyLight();
+		this.expose();
 		this.render();
 	}
 

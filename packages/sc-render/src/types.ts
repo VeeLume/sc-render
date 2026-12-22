@@ -131,6 +131,35 @@ transform: [number, number, number, number, number, number, number, number, numb
 export type LayerInfo = { name: string; path: string; submaterial: string; tint: [number, number, number]; wear_tint: [number, number, number]; gloss_mult: number; wear_gloss: number; uv_tiling: number; palette_tint: number }
 
 /**
+ * The light at one spot of a location. Positions are metres from the spot
+ * on the floor where the ship stands, in space from the ship's middle; x
+ * right, y forward, z up.
+ */
+export type Location = { id: string; label: string; surroundings: SurroundingsRef; 
+/**
+ * The lamps that reach the spot, strongest there first.
+ */
+lights: LocationLight[]; 
+/**
+ * The system's star, where it shines in.
+ */
+star: Star | null }
+
+export type LocationLight = { name: string; position: [number, number, number]; 
+/**
+ * Linear RGB.
+ */
+color: [number, number, number]; intensity: number; 
+/**
+ * Nothing is lit beyond it.
+ */
+range: number; 
+/**
+ * Within this distance the light gets no stronger.
+ */
+bulb_radius: number }
+
+/**
  * A `.mtl` file as the renderer consumes it.
  */
 export type MaterialInfo = { path: string; submaterials: SubMaterialInfo[] }
@@ -299,9 +328,44 @@ interior: InteriorBrush[];
  */
 install: string | null }
 
+export type Star = { 
+/**
+ * Towards the star.
+ */
+direction: [number, number, number]; 
+/**
+ * Linear RGB, what a white surface facing it reflects.
+ */
+color: [number, number, number] }
+
 export type SubMaterialInfo = { name: string; shader: string; features: string[]; diffuse: [number, number, number]; specular: [number, number, number]; emissive: [number, number, number]; opacity: number; shininess: number; alpha_test: number; textures: TextureSlot[]; layers: LayerInfo[]; params: ([string, string])[] }
 
 export type SubmeshInfo = { material: number; node: number | null; first_index: number; index_count: number }
+
+/**
+ * Where a baked panorama is: a file inside an object container.
+ */
+export type SurroundingsRef = { 
+/**
+ * The `.socpak`'s p4k path.
+ */
+container: string; 
+/**
+ * The `_cm.dds` in it.
+ */
+file: string; 
+/**
+ * What the light it gives is scaled by; the picture itself is not.
+ */
+intensity: number; 
+/**
+ * How far above the floor it was captured; `None` where there is none.
+ */
+height: number | null; 
+/**
+ * How far it is to the walls.
+ */
+radius: number }
 
 /**
  * What a texture is sampled as; decides how its channels are delivered.

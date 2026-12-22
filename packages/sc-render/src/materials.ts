@@ -43,6 +43,22 @@
 //                    `$TintPaletteDecal` (the palette's logo, not in the scene
 //                    data yet), and decals without a picture.
 //                  Tint modes, wear, breakup and parallax are not modelled.
+//   HardSurface    Ship hulls and panels: a Primary MatLayer, packed like
+//                  LayerBlend's below (palette included, but without the
+//                  submaterial's Diffuse), and a Wear layer under it. Rules
+//                  from StarBreaker's shader reading:
+//                  - Wear shows by WearBlendBase minus 0.95 x vertex alpha
+//                    (VERTCOLORS), through the primary layer's TexSlot8 mask.
+//                    Base 0, most materials, shows none: a new ship.
+//                  - A layer's TexSlot6 specular map multiplies its F0 with
+//                    USE_SPECULAR_MAPS, else its average does.
+//                  - Its TexSlot7 detail map (USE_DETAIL_MAPS) scales colour
+//                    and gloss by 1 + (2v - 1) x strength and adds its normal.
+//                  - Material: TexSlot1 macro AO on colour and F0 (F0
+//                    assumed, as HueAoLum does), TexSlot3 macro normal whose
+//                    gloss multiplies the layers', both by MacroTiling.
+//                  Secondary layers, stencils, iridescence, emission and
+//                  parallax are not modelled.
 //   LayerBlend_V2  Up to four MatLayers BaseLayer1-4 (each a `Layer` .mtl with
 //                  TexSlot1 diffuse, TexSlot2 ddna). The rules below follow
 //                  the game's own G-buffer shader (read from the local Vulkan
@@ -126,18 +142,47 @@ const MAP_N_LINE = 'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 -
  * alone; the studio stands in for whatever lets the game's metals read as
  * metal. Metalness by F0: none below 0.08 (dielectrics are 0.02-0.06), full
  * from 0.25 (the game's layer packer treats specular above 0.25 as metal).
+ *
+ * In a location the environment is the game's own capture of the place, and
+ * lights every surface (`uSurroundings` 1, see `lightBySurroundings`).
  */
 const IBL_LINE = '#include <lights_fragment_maps>';
 const SPECULAR_ONLY_IBL = `${IBL_LINE}
-iblIrradiance = vec3( 0.0 );
-float scMetal = smoothstep( 0.08, 0.25, max( max( material.specularColor.r, material.specularColor.g ), material.specularColor.b ) );
+iblIrradiance *= uSurroundings;
+float scMetal = max( uSurroundings, smoothstep( 0.08, 0.25, max( max( material.specularColor.r, material.specularColor.g ), material.specularColor.b ) ) );
 radiance *= scMetal;
 #ifdef USE_CLEARCOAT
 clearcoatRadiance *= scMetal;
 #endif`;
 /** Glass keeps its reflections: they are what makes a visor read as glass. */
 const GLASS_IBL = `${IBL_LINE}
-iblIrradiance = vec3( 0.0 );`;
+iblIrradiance *= uSurroundings;`;
+
+const SURROUNDINGS = { value: 0 };
+
+/**
+ * Whether the environment lights every surface or only shines on metals.
+ * Shared by every material, so a view sets it before each frame it draws.
+ */
+export function lightBySurroundings(on: boolean) {
+	SURROUNDINGS.value = on ? 1 : 0;
+}
+
+/** Give `m`'s shader the `uSurroundings` its patches read. */
+function readSurroundings(m: THREE.Material): THREE.Material {
+	const compile = m.onBeforeCompile;
+	// Three's default key is the patch's source, which the wrapper would hide.
+	if (!Object.hasOwn(m, 'customProgramCacheKey')) {
+		const key = compile.toString();
+		m.customProgramCacheKey = () => key;
+	}
+	m.onBeforeCompile = (shader, renderer) => {
+		compile.call(m, shader, renderer);
+		shader.uniforms.uSurroundings = SURROUNDINGS;
+		shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSurroundings;');
+	};
+	return m;
+}
 
 function color(c: [number, number, number]): THREE.Color {
 	return new THREE.Color().setRGB(c[0], c[1], c[2]);
@@ -155,11 +200,17 @@ function isDrawn(s: SubMaterialInfo): boolean {
 /** One submaterial; `null` for parts that are not drawn (proxies). */
 export async function buildMaterial(lib: Library, s: SubMaterialInfo, palette?: Palette, look?: PartLook): Promise<THREE.Material | null> {
 	if (!isDrawn(s)) return null;
+	const m = await familyMaterial(lib, s, palette, look);
+	return m && readSurroundings(m);
+}
+
+async function familyMaterial(lib: Library, s: SubMaterialInfo, palette?: Palette, look?: PartLook): Promise<THREE.Material | null> {
 	if (s.shader.startsWith('LayerBlend')) return layerBlend(lib, s, palette);
 	if (s.shader === 'GlassPBR') return glass(lib, s);
 	if (s.shader === 'Organic') return organic(lib, s);
 	if (s.shader === 'HairPBR') return hair(lib, s, look);
 	if (s.shader === 'MeshDecal') return meshDecal(lib, s);
+	if (s.shader === 'HardSurface' && s.layers.length) return hardSurface(lib, s, palette);
 	return illum(lib, s);
 }
 
@@ -333,6 +384,8 @@ async function illum(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> 
 	const specSlot = s.features.includes('SPECULAR_MAP') ? slot(s, 'TexSlot4') : undefined;
 	const specMap = specSlot && m.map ? await lib.texture(specSlot.file, 'color') : null;
 	const hasGlossMap = !!m.roughnessMap;
+	// The patch below differs by these two, which three's own key would miss.
+	m.customProgramCacheKey = () => `illum${hasGlossMap ? '-gloss' : ''}${specMap ? '-spec' : ''}`;
 	m.onBeforeCompile = (shader) => {
 		Object.assign(shader.uniforms, {
 			uGlossMul: { value: s.shininess / 255 },
@@ -554,6 +607,10 @@ interface ResolvedLayer {
 	tiling: number;
 	/** Lighting-model weights: x cloth (ShadingModel 4), y clear coat (1, 3). */
 	model: THREE.Vector2;
+	/** The layer's own material; missing for an empty slot or unread file. */
+	sub?: SubMaterialInfo;
+	/** The palette replaced `f0`, so the layer's specular map plays no part. */
+	paletteF0?: boolean;
 }
 
 /**
@@ -624,8 +681,257 @@ async function resolveLayer(lib: Library, l: LayerInfo | undefined, palette?: Pa
 		f0: entry && tints.spec ? srgb(entry.spec) : f0,
 		gloss: Math.min(1, (sub.shininess / 255) * l.gloss_mult) * (entry ? entry.gloss / 255 : 1),
 		tiling: (l.uv_tiling || 1) * layerTiling,
-		model: shadingModel(sub)
+		model: shadingModel(sub),
+		sub,
+		paletteF0: !!entry && tints.spec
 	};
+}
+
+/** A map's average brightness, linear, from its smallest mip. */
+async function meanBrightness(lib: Library, file: string): Promise<number> {
+	const tex = await lib.texture(file, 'color', 4);
+	const mips = tex?.mipmaps as unknown as { data: Uint8Array }[] | undefined;
+	const px = mips?.at(-1)?.data;
+	if (!tex || !px) return 1;
+	const c = new THREE.Color().setRGB(px[0] / 255, px[1] / 255, px[2] / 255, tex.colorSpace === THREE.SRGBColorSpace ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace);
+	return (c.r + c.g + c.b) / 3;
+}
+
+/** What a HardSurface layer adds to `ResolvedLayer`. */
+interface SurfaceLayer extends ResolvedLayer {
+	/** Sampled specular map; without one its average is already in `f0`. */
+	spec: THREE.Texture | null;
+	/** R colour, G and A normal, B gloss, each neutral at 0.5. */
+	detail: THREE.Texture | null;
+	detailTiling: number;
+	/** Strengths: x colour, y normal, z gloss. */
+	detailAmount: THREE.Vector3;
+}
+
+async function surfaceLayer(lib: Library, s: SubMaterialInfo, l: LayerInfo, palette?: Palette): Promise<SurfaceLayer> {
+	// Without the submaterial: this shader never reads its Diffuse, which is
+	// a near-black leftover on most hulls.
+	const base = await resolveLayer(lib, l, palette);
+	const num = (k: string, fallback: number) => {
+		const v = Number(base.sub?.params.find(([key]) => key === k)?.[1] ?? fallback);
+		return Number.isFinite(v) ? v : fallback;
+	};
+	const specFile = base.sub && !base.paletteF0 ? slot(base.sub, 'TexSlot6')?.file : undefined;
+	const spec = specFile && s.features.includes('USE_SPECULAR_MAPS') ? await lib.texture(specFile, 'color') : null;
+	if (specFile && !spec) base.f0.multiplyScalar(await meanBrightness(lib, specFile));
+	const detailTiling = num('DetailTiling', 1);
+	const detailFile = base.sub && s.features.includes('USE_DETAIL_MAPS') && detailTiling > 0 ? slot(base.sub, 'TexSlot7')?.file : undefined;
+	return {
+		...base,
+		spec,
+		detail: detailFile ? await lib.texture(detailFile, 'color') : null,
+		detailTiling,
+		detailAmount: new THREE.Vector3(num('DetailDiffuse', 0.5), num('DetailBump', 0.5), num('DetailGloss', 0.5))
+	};
+}
+
+/** Samplers, of the 13 there are (see `layerBlend`): 4 per layer, the wear mask, macro AO and macro normal. */
+async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Palette): Promise<THREE.Material> {
+	const param = (list: SubMaterialInfo | undefined, k: string, fallback: number) => {
+		const v = Number(list?.params.find(([key]) => key === k)?.[1] ?? fallback);
+		return Number.isFinite(v) ? v : fallback;
+	};
+	const primary = await surfaceLayer(lib, s, s.layers.find((l) => l.name === 'Primary') ?? s.layers[0], palette);
+
+	const wearBase = param(s, 'WearBlendBase', 0);
+	const wearInfo = s.features.includes('WEAR_LAYER') && wearBase > 0 ? s.layers.find((l) => l.name === 'Wear') : undefined;
+	const maskFile = wearInfo && primary.sub ? slot(primary.sub, 'TexSlot8')?.file : undefined;
+	const mask = maskFile ? await lib.texture(maskFile, 'color') : null;
+	const wear = wearInfo && mask ? await surfaceLayer(lib, s, wearInfo, palette) : null;
+	// Paint (2, 3) shows wear only past its primer, cloth (4) past a quarter.
+	const model = param(primary.sub, 'ShadingModel', 0);
+	const wearStart = model === 2 || model === 3 ? 0.5 : model === 4 ? 0.25 : 0;
+
+	const aoFile = s.features.includes('MACRO_AO_MAP') ? slot(s, 'TexSlot1')?.file : undefined;
+	const ao = aoFile ? await lib.texture(aoFile, 'color') : null;
+	const macroSlot = slot(s, 'TexSlot3');
+	const macro = macroSlot && isNormal(macroSlot.file) ? await lib.texture(macroSlot.file, 'normal_gloss') : null;
+
+	const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
+	Object.assign(m, { defaultAttributeValues: { scColor: [1, 1, 1, 1] } });
+	m.map = primary.diff ?? WHITE;
+	m.normalMap = primary.normalGloss ?? FLAT_GLOSS;
+	m.normalScale.set(1, -1);
+	const layers = wear ? [primary, wear] : [primary];
+	if (layers.some((l) => l.model.x > 0)) {
+		m.sheen = 1;
+		m.sheenRoughness = 0.6;
+	}
+	if (layers.some((l) => l.model.y > 0)) {
+		m.clearcoat = 1;
+		m.clearcoatRoughness = 0.08;
+	}
+	if (s.alpha_test > 0) m.alphaTest = s.alpha_test;
+	if (s.opacity < 1) {
+		m.transparent = true;
+		m.opacity = s.opacity;
+	}
+
+	const defines = [
+		primary.spec ? 'SC_SPEC0' : '',
+		primary.detail ? 'SC_DETAIL0' : '',
+		wear ? 'SC_WEAR' : '',
+		wear?.spec ? 'SC_SPEC1' : '',
+		wear?.detail ? 'SC_DETAIL1' : '',
+		s.features.includes('VERTCOLORS') ? 'SC_VERTEX_WEAR' : '',
+		ao ? 'SC_AO' : '',
+		macro ? 'SC_MACRO' : '',
+		macro && macroSlot && hasGloss(macroSlot.file) ? 'SC_MACRO_GLOSS' : ''
+	].filter(Boolean);
+	m.customProgramCacheKey = () => `hardSurface-${defines.join('-')}`;
+	m.onBeforeCompile = (shader) => {
+		Object.assign(shader.uniforms, {
+			...Object.fromEntries(
+				layers.flatMap((l, i) => [
+					[`uColor${i}`, { value: l.color }],
+					[`uF0${i}`, { value: l.f0 }],
+					[`uGloss${i}`, { value: l.gloss }],
+					[`uTile${i}`, { value: l.tiling }],
+					[`uModel${i}`, { value: l.model }],
+					[`uSpec${i}`, { value: l.spec }],
+					[`uDetail${i}`, { value: l.detail }],
+					[`uDetailTile${i}`, { value: l.detailTiling }],
+					[`uDetailAmount${i}`, { value: l.detailAmount }]
+				])
+			),
+			uWearDiff: { value: wear?.diff ?? WHITE },
+			uWearNG: { value: wear?.normalGloss ?? FLAT_GLOSS },
+			uWearMask: { value: mask },
+			// Amount, softness, start.
+			uWear: { value: new THREE.Vector3(wearBase, param(primary.sub, 'WearDirtBlendFalloff', 0.5), wearStart) },
+			uMacroAO: { value: ao },
+			uMacroNG: { value: macro },
+			uMacroTile: { value: param(s, 'MacroTiling', 1) || 1 }
+		});
+		shader.vertexShader = shader.vertexShader
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\nvarying float vWearGuard;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvWearGuard = scColor.a;');
+		const layerUniforms = (i: number) => `uniform vec3 uColor${i}, uF0${i}, uDetailAmount${i};
+uniform float uGloss${i}, uTile${i}, uDetailTile${i};
+uniform vec2 uModel${i};
+#ifdef SC_SPEC${i}
+uniform sampler2D uSpec${i};
+#endif
+#ifdef SC_DETAIL${i}
+uniform sampler2D uDetail${i};
+#endif`;
+		/** One layer's values into the `SurfaceValues` called `v`. */
+		const readLayer = (i: number, v: string, diff: string, ng: string) => `vec2 uv${i} = vMapUv * uTile${i};
+vec4 diff${i} = texture2D( ${diff}, uv${i} );
+vec4 ng${i} = texture2D( ${ng}, uv${i} );
+SurfaceValues ${v} = SurfaceValues( diff${i}.rgb * uColor${i}, uF0${i}, ng${i}.b * uGloss${i}, ng${i}.rg * 2.0 - 1.0, uModel${i} );
+#ifdef SC_SPEC${i}
+${v}.f0 *= texture2D( uSpec${i}, uv${i} ).rgb;
+#endif
+#ifdef SC_DETAIL${i}
+addDetail( ${v}, texture2D( uDetail${i}, uv${i} * uDetailTile${i} ), uDetailAmount${i} );
+#endif`;
+		shader.fragmentShader = shader.fragmentShader
+			.replace(
+				'#include <common>',
+				`#include <common>
+${defines.map((d) => `#define ${d}\n`).join('')}${layerUniforms(0)}
+#ifdef SC_WEAR
+${layerUniforms(1)}
+uniform sampler2D uWearDiff, uWearNG, uWearMask;
+uniform vec3 uWear;
+// The game's CalcBlendAlpha: how much of the wear layer shows where the
+// primary layer's mask is \`mask\`, for a wear \`amount\`.
+float wearAlpha( float mask, float amount, float softness ) {
+	float slope = clamp( 2.0 * amount, 0.0, 1.0 );
+	float m = mask * ( 1.0 - 1.0 / 255.0 - 0.001 ) + 1.0 / 255.0 + 0.001;
+	float inAlpha = clamp( mix( m / max( slope, 1.0 / 255.0 ), m * slope + 1.0 - slope, softness ), 0.0, 1.0 );
+	float outAlpha = 1.0 + ( mask * mask - 1.0 ) * clamp( 2.0 * amount - 1.0, 0.0, 1.0 );
+	return 1.0 - inAlpha * outAlpha;
+}
+#endif
+#ifdef SC_AO
+uniform sampler2D uMacroAO;
+#endif
+#ifdef SC_MACRO
+uniform sampler2D uMacroNG;
+#endif
+uniform float uMacroTile;
+varying float vWearGuard;
+struct SurfaceValues {
+	vec3 color;
+	vec3 f0;
+	float gloss;
+	vec2 normal;
+	vec2 model;
+};
+SurfaceValues surf;
+vec2 macroNormal;
+void addDetail( inout SurfaceValues v, vec4 texel, vec3 amount ) {
+	vec4 d = texel * 2.0 - 1.0;
+	v.color = clamp( v.color * ( 1.0 + d.r * amount.x ), 0.0, 1.0 );
+	v.gloss = clamp( v.gloss * ( 1.0 + d.b * amount.z ), 0.0, 1.0 );
+	v.normal += d.ag * amount.y;
+}`
+			)
+			.replace(
+				'#include <map_fragment>',
+				`${readLayer(0, 'first', 'map', 'normalMap')}
+surf = first;
+#ifdef USE_ALPHATEST
+diffuseColor.a *= diff0.a;
+#endif
+#ifdef SC_WEAR
+float wearAmount = uWear.x;
+#ifdef SC_VERTEX_WEAR
+wearAmount -= vWearGuard * 0.95;
+#endif
+float worn = wearAlpha( texture2D( uWearMask, uv0 ).r, clamp( wearAmount, 0.0, 1.0 ), uWear.y );
+worn = clamp( ( worn - uWear.z ) / ( 1.0 - uWear.z ), 0.0, 1.0 );
+${readLayer(1, 'under', 'uWearDiff', 'uWearNG')}
+surf.color = mix( surf.color, under.color, worn );
+surf.f0 = mix( surf.f0, under.f0, worn );
+surf.gloss = mix( surf.gloss, under.gloss, worn );
+surf.normal = mix( surf.normal, under.normal, worn );
+surf.model = mix( surf.model, under.model, worn );
+#endif
+#ifdef SC_AO
+vec3 macroAO = texture2D( uMacroAO, vMapUv * uMacroTile ).rgb;
+surf.color *= macroAO;
+surf.f0 *= macroAO;
+#endif
+macroNormal = vec2( 0.0 );
+#ifdef SC_MACRO
+vec3 macroNG = texture2D( uMacroNG, vMapUv * uMacroTile ).rgb;
+macroNormal = macroNG.rg * 2.0 - 1.0;
+#ifdef SC_MACRO_GLOSS
+surf.gloss *= macroNG.b;
+#endif
+#endif
+diffuseColor.rgb *= surf.color;`
+			)
+			.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 1.0 - surf.gloss;')
+			.replace(IBL_LINE, SPECULAR_ONLY_IBL);
+		shader.fragmentShader = patchChunk(
+			shader.fragmentShader,
+			'normal_fragment_maps',
+			MAP_N_LINE,
+			`float layerZ = sqrt( max( 1.0 - dot( surf.normal, surf.normal ), 0.0 ) );
+float macroZ = sqrt( max( 1.0 - dot( macroNormal, macroNormal ), 0.0 ) );
+vec3 mapN = normalize( vec3( macroNormal + surf.normal, max( macroZ * layerZ, 0.01 ) ) );`
+		);
+		shader.fragmentShader = withF0(
+			shader.fragmentShader,
+			'surf.f0 * ( 1.0 - surf.model.x )',
+			`#ifdef USE_SHEEN
+material.sheenColor = surf.model.x * sqrt( surf.color ) * 0.5;
+#endif
+#ifdef USE_CLEARCOAT
+material.clearcoat = surf.model.y;
+#endif`
+		);
+	};
+	return m;
 }
 
 const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);

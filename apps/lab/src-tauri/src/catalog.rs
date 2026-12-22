@@ -8,7 +8,7 @@ use lab_catalog::{
     Body, Catalog, ChildSpec, ExposureDirection, HangarShip, InventoryNode, ItemSummary,
     ShipSummary, ShotResult, ShotSpec, WeaponSummary,
 };
-use sc_render::SceneItem;
+use sc_render::{Location, SceneItem};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_sc_render::ScRenderExt;
 
@@ -84,6 +84,24 @@ pub async fn item_scene(
                 body.unwrap_or_default(),
             )
             .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// The locations a ship can be shown in: id and label.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_locations() -> Result<Vec<(String, String)>, String> {
+    Ok(lab_catalog::locations())
+}
+
+/// The light at a location.
+#[tauri::command]
+#[specta::specta]
+pub async fn location(app: AppHandle, id: String) -> Result<Location, String> {
+    blocking(move || {
+        let assets = app.sc_render().assets()?;
+        lab_catalog::location(&assets, &id).map_err(|e| e.to_string())
     })
     .await
 }

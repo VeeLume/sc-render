@@ -6,8 +6,8 @@
 //! ```
 
 use sc_render::{
-    BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, PartLook, SceneItem, ShipScene,
-    TextureKind,
+    BoneInfo, HoloInfo, HoloRequest, Location, MaterialInfo, ModelInfo, PartLook, SceneItem,
+    ShipScene, TextureKind,
 };
 use specta::TypeCollection;
 use specta_typescript::Typescript;
@@ -23,6 +23,7 @@ fn main() {
         .register::<TextureKind>()
         .register::<SceneItem>()
         .register::<ShipScene>()
+        .register::<Location>()
         .register::<HoloInfo>()
         .register::<HoloRequest>()
         .register::<PartLook>();
