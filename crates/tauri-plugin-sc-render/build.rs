@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "load_model",
     "load_material",
+    "load_container",
     "load_skeleton",
     "load_pose",
     "load_holo",

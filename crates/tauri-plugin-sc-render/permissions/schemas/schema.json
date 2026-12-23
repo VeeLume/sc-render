@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the load_container command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-container",
+          "markdownDescription": "Enables the load_container command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_container command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-container",
+          "markdownDescription": "Denies the load_container command without any pre-configured scope."
+        },
+        {
           "description": "Enables the load_holo command without any pre-configured scope.",
           "type": "string",
           "const": "allow-load-holo",
@@ -367,10 +379,10 @@
           "markdownDescription": "Denies the window_shown command without any pre-configured scope."
         },
         {
-          "description": "Load models, materials, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`\n- `allow-window-shown`",
+          "description": "Load models, materials, rooms, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-container`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`\n- `allow-window-shown`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Load models, materials, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`\n- `allow-window-shown`"
+          "markdownDescription": "Load models, materials, rooms, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-load-material`\n- `allow-load-container`\n- `allow-load-skeleton`\n- `allow-load-pose`\n- `allow-load-holo`\n- `allow-window-shown`"
         }
       ]
     }

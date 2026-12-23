@@ -10,6 +10,71 @@ export type BoneInfo = { name: string; parent: number | null; position: [number,
 rotation: [number, number, number, number] }
 
 /**
+ * A box a lamp's light stays in, fading towards its sides.
+ */
+export type ClipBox = { 
+/**
+ * 3 x 4, row by row: the container's frame to the box's own, 0 to 1 in each direction.
+ */
+to_box: [([number, number, number, number]), ([number, number, number, number]), ([number, number, number, number])]; 
+/**
+ * The light is whole between these.
+ */
+fade_min: [number, number, number]; fade_max: [number, number, number] }
+
+export type ContainerLamp = { name: string; position: [number, number, number]; 
+/**
+ * The way a projector shines; `None` for a lamp that shines all around.
+ */
+direction: [number, number, number] | null; 
+/**
+ * A projector's full angle, degrees.
+ */
+angle: number; 
+/**
+ * Linear RGB.
+ */
+color: [number, number, number]; intensity: number; 
+/**
+ * Nothing is lit beyond it.
+ */
+range: number; 
+/**
+ * Within this distance the light gets no stronger.
+ */
+bulb_radius: number; 
+/**
+ * The picture a projector throws.
+ */
+texture: string | null; casts_shadows: boolean; 
+/**
+ * False for a lamp that only makes its `linked_piece` shine, or the fog.
+ */
+lights_objects: boolean; 
+/**
+ * Nothing is lit outside it.
+ */
+clip: ClipBox | null; 
+/**
+ * The piece whose panels shine with the lamp, by its place in `pieces`.
+ */
+linked_piece: number | null; 
+/**
+ * How brightly they do, linear RGB in the lamps' units; the material
+ * says how much of it shows (`SubMaterialInfo.linked_glow`).
+ */
+glow: [number, number, number] }
+
+/**
+ * What an object container places, in its own frame: metres, z up.
+ */
+export type ContainerScene = { pieces: PlacedPiece[]; 
+/**
+ * Every lamp that can shine, whether or not it is on when the place loads.
+ */
+lamps: ContainerLamp[] }
+
+/**
  * A prefix of a geometry's crease lines.
  */
 export type HoloEdgeLevel = { vertex_count: number; 
@@ -251,6 +316,16 @@ colors: ([string, [number, number, number]])[];
  */
 shapes: MeshShape[] }
 
+export type PlacedPiece = { geometry: string; 
+/**
+ * Drawn instead of the geometry's own.
+ */
+material: string | null; 
+/**
+ * 3 x 4, row by row.
+ */
+transform: [([number, number, number, number]), ([number, number, number, number]), ([number, number, number, number])] }
+
 /**
  * A room as a box, metres from where its panorama was captured.
  */
@@ -440,7 +515,12 @@ direction: [number, number, number];
  */
 color: [number, number, number] }
 
-export type SubMaterialInfo = { name: string; shader: string; features: string[]; diffuse: [number, number, number]; specular: [number, number, number]; emissive: [number, number, number]; opacity: number; shininess: number; alpha_test: number; textures: TextureSlot[]; layers: LayerInfo[]; params: ([string, string])[] }
+export type SubMaterialInfo = { name: string; shader: string; features: string[]; diffuse: [number, number, number]; specular: [number, number, number]; emissive: [number, number, number]; 
+/**
+ * How strongly a lamp linked to the model makes this glow
+ * (`ContainerLamp.glow`); 0 for a material no lamp drives.
+ */
+linked_glow: number; opacity: number; shininess: number; alpha_test: number; textures: TextureSlot[]; layers: LayerInfo[]; params: ([string, string])[] }
 
 export type SubmeshInfo = { material: number; node: number | null; first_index: number; index_count: number; 
 /**

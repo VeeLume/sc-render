@@ -10,7 +10,8 @@
 //!
 //! Capabilities: `sc-render:default`. Commands (`plugin:sc-render|…`):
 //! `load_model { path, level? }` → `ModelInfo`, `load_material { path }` →
-//! `MaterialInfo`, `load_skeleton { path }` → `BoneInfo[]`,
+//! `MaterialInfo`, `load_container { path }` → `ContainerScene`,
+//! `load_skeleton { path }` → `BoneInfo[]`,
 //! `load_pose { skeleton, clip }` → `BoneInfo[]`,
 //! `load_holo { root, request? }` → `HoloInfo` (its buffer is the `model` route
 //! with `path` = `HoloInfo.path`).
@@ -43,7 +44,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sc_render::{
-    Assets, BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart, TextureKind,
+    Assets, BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart,
+    TextureKind,
 };
 use tauri::http::{Request, Response, StatusCode};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -57,6 +59,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             load_model,
             load_material,
+            load_container,
             load_skeleton,
             load_pose,
             load_holo,
@@ -541,6 +544,20 @@ async fn load_material(
 ) -> Result<MaterialInfo, String> {
     let assets = state.requested(install.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || assets.material(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// What an object container places: its models and lamps.
+#[tauri::command]
+async fn load_container(
+    state: State<'_, RenderState>,
+    path: String,
+    install: Option<String>,
+) -> Result<ContainerScene, String> {
+    let assets = state.requested(install.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || assets.container_scene(&path))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

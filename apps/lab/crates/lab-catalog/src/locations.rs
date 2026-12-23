@@ -1,10 +1,9 @@
 //! The game locations a ship can be shown in: which lamps of their object
 //! containers count there, and the panorama baked at the spot.
 
-use sc_extract::generated::ELightType;
 use sc_extract::object_container::{self, Socpak};
 use sc_extract::{ContainerLights, Probe};
-use sc_render::{Assets, Location, LocationLight, Room, Star, SurroundingsRef};
+use sc_render::{Assets, ContainerLamp, Location, LocationLight, Room, Star, SurroundingsRef};
 
 use crate::{Error, Result};
 
@@ -171,34 +170,15 @@ struct Lamp {
 impl Lamp {
     /// `None` for a lamp that is off, or that only scales the ambient light.
     fn new(l: &sc_extract::Lamp) -> Option<Self> {
-        let state = &l.default;
-        let shines = !matches!(l.kind, ELightType::Ambient | ELightType::Unrecognized(_));
-        if !l.active || state.intensity <= 0.0 || !shines {
-            return None;
-        }
-        let mut bulb = l.bulb_radius.max(0.002);
-        let omni = matches!(l.kind, ELightType::Omni | ELightType::SoftOmni);
-        let beam = (!omni).then(|| {
-            let fov = l.fov.clamp(1.0, 178.0);
-            if l.kind == ELightType::Projector {
-                bulb /= (fov / 2.0).to_radians().tan();
-            } else {
-                bulb = (l.plane[0] + l.plane[1]) / 4.0;
-            }
-            (rotate(l.rotation, [1.0, 0.0, 0.0]), fov)
-        });
+        let lamp = l.active.then(|| ContainerLamp::new(l))??;
         Some(Self {
-            name: l.name.clone(),
             position: l.position,
-            beam,
-            color: if l.use_temperature {
-                temperature(state.temperature)
-            } else {
-                state.color
-            },
-            intensity: state.intensity,
-            range: l.radius,
-            bulb,
+            beam: lamp.direction.map(|way| (way, lamp.angle)),
+            color: lamp.color,
+            intensity: lamp.intensity,
+            range: lamp.range,
+            bulb: lamp.bulb_radius,
+            name: lamp.name,
         })
     }
 }
@@ -263,27 +243,6 @@ fn rotate([w, x, y, z]: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     let t = cross(axis, v).map(|c| 2.0 * c);
     let u = cross(axis, t);
     std::array::from_fn(|i| v[i] + w * t[i] + u[i])
-}
-
-/// A colour temperature as RGB (Tanner Helland's fit, as StarBreaker uses).
-fn temperature(kelvin: f32) -> [f32; 3] {
-    let t = kelvin.clamp(1000.0, 40000.0) / 100.0;
-    let (r, g) = if t <= 66.0 {
-        (255.0, 99.470_8 * t.ln() - 161.119_57)
-    } else {
-        (
-            329.698_73 * (t - 60.0).powf(-0.133_204_76),
-            288.122_17 * (t - 60.0).powf(-0.075_514_85),
-        )
-    };
-    let b = if t >= 66.0 {
-        255.0
-    } else if t <= 19.0 {
-        0.0
-    } else {
-        138.517_73 * (t - 10.0).ln() - 305.044_8
-    };
-    [r, g, b].map(|c| (c / 255.0).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

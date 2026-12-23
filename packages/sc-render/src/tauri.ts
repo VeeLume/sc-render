@@ -2,7 +2,7 @@
 // descriptions over its commands, heavy bytes over its `scr` URI scheme.
 import { invoke } from '@tauri-apps/api/core';
 import type { DecodeKind, RenderSource, TextureData, VolumeData } from './library';
-import type { BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart } from './types';
+import type { BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart } from './types';
 
 const base = navigator.userAgent.includes('Windows') ? 'http://scr.localhost' : 'scr://localhost';
 
@@ -72,6 +72,7 @@ export function tauriSource(install?: string): RenderSource {
 			return { info, buffer: await fetchBytes(url('model', { path: level ? `${path}@${level}` : path, ...from })) };
 		},
 		material: (path) => invoke<MaterialInfo>('plugin:sc-render|load_material', { path, ...from }),
+		container: (path) => invoke<ContainerScene>('plugin:sc-render|load_container', { path, ...from }),
 		pose: (skeleton, clip) => invoke<BoneInfo[]>('plugin:sc-render|load_pose', { skeleton, clip, ...from }),
 		async motion(skeleton, clip, over) {
 			const buf = await fetchBytes(url('motion', { path: clip, skeleton, ...(over ? { over } : {}), ...from }));

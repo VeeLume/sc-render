@@ -63,11 +63,12 @@ fn read(assets: &Assets, folder: &str) -> Vec<String> {
     clips
 }
 
-/// The path from `folder` on, in the game's lower case; `None` outside it.
-/// Names from a `.dba` can have stray bytes in front.
+/// The path in the game's lower case, without the archive's `Data`; `None`
+/// outside `folder`.
 fn below(path: &str, folder: &str) -> Option<String> {
     let path = path.replace('\\', "/").to_ascii_lowercase();
-    path.find(folder).map(|at| path[at..].to_string())
+    let path = path.strip_prefix("data/").unwrap_or(&path);
+    path.starts_with(folder).then(|| path.to_string())
 }
 
 #[cfg(test)]
@@ -75,11 +76,11 @@ mod tests {
     use super::below;
 
     #[test]
-    fn a_path_starts_at_the_folder() {
+    fn a_path_is_below_the_folder() {
         let folder = "animations/characters/human/male_v7/";
         assert_eq!(
             below(
-                "\u{fffd}Animations\\Characters\\Human\\male_v7\\a.CAF",
+                "Data\\Animations\\Characters\\Human\\male_v7\\a.CAF",
                 folder
             )
             .as_deref(),

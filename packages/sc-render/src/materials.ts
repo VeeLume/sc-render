@@ -766,6 +766,11 @@ async function illum(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> 
 	// A mesh without vertex colours reads white.
 	Object.assign(m, { defaultAttributeValues: { scColor: [1, 1, 1, 1] } });
 	m.map = diff ?? WHITE;
+	if (s.linked_glow) {
+		// Dark until a stage's lamp drives it.
+		m.emissiveMap = m.map;
+		m.userData.linkedGlow = s.linked_glow;
+	}
 	const bumpy = layers.some((l) => l.normalGloss || l.detail);
 	if (bumpy) m.normalMap = ng ?? FLAT_GLOSS;
 	if (decal) overlay(m);

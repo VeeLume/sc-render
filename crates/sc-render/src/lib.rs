@@ -8,6 +8,7 @@
 //! Nothing here ships game data: everything is read from the user's own
 //! `Data.p4k` at runtime.
 
+mod container;
 mod holo;
 mod location;
 mod model;
@@ -17,6 +18,7 @@ mod scene;
 mod ship;
 mod texture;
 
+pub use container::{ContainerLamp, ContainerScene, PlacedPiece};
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};
 pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
@@ -162,10 +164,8 @@ impl Assets {
         let read = |path: &str| -> Result<Option<sc_extract::AnimationClip>> {
             let (file, name) = path.split_once('#').unwrap_or((path, ""));
             let clips = sc_extract::AnimationClips::read(&self.source, file)?;
-            // Names in a `.dba` can have stray bytes in front.
             let is_it = |c: &sc_extract::AnimationClip| {
-                let packed = c.name.replace('\\', "/").to_ascii_lowercase();
-                packed.ends_with(&name.to_ascii_lowercase())
+                name.is_empty() || c.name.replace('\\', "/").eq_ignore_ascii_case(name)
             };
             Ok(clips.clips.into_iter().find(is_it))
         };
@@ -271,6 +271,9 @@ pub struct SubMaterialInfo {
     pub diffuse: [f32; 3],
     pub specular: [f32; 3],
     pub emissive: [f32; 3],
+    /// How strongly a lamp linked to the model makes this glow
+    /// (`ContainerLamp.glow`); 0 for a material no lamp drives.
+    pub linked_glow: f32,
     pub opacity: f32,
     pub shininess: f32,
     pub alpha_test: f32,
@@ -301,6 +304,20 @@ pub struct LayerInfo {
     pub palette_tint: u8,
 }
 
+/// The engine's factor for a linked lamp's glow: nothing without the flag,
+/// and twice as much with a base texture.
+fn linked_glow(flags: u32, textures: &[sc_extract::MaterialTexture]) -> f32 {
+    const LINKED: u32 = 0x8000;
+    let textured = textures
+        .iter()
+        .any(|t| t.slot == "TexSlot1" && !t.file.is_empty());
+    match flags & LINKED {
+        0 => 0.0,
+        _ if textured => 2.0,
+        _ => 1.0,
+    }
+}
+
 impl MaterialInfo {
     fn from_material(path: &str, m: Material) -> Self {
         Self {
@@ -315,6 +332,7 @@ impl MaterialInfo {
                     diffuse: s.diffuse,
                     specular: s.specular,
                     emissive: s.emissive,
+                    linked_glow: linked_glow(s.flags, &s.textures),
                     opacity: s.opacity,
                     shininess: s.shininess,
                     alpha_test: s.alpha_test,

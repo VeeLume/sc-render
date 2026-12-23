@@ -3,7 +3,7 @@
 // `Library` turns its answers into three.js objects once and shares them
 // between every cell drawing from the same source.
 import * as THREE from 'three';
-import type { BoneInfo, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart, SurroundingsRef } from './types';
+import type { BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart, SurroundingsRef } from './types';
 
 /** Decoded pixels: RGBA8 levels, largest first, each half the one before. */
 export interface TextureData {
@@ -88,6 +88,8 @@ export interface RenderSource {
 	 * read; reading it afterwards throws.
 	 */
 	holo(root: ScenePart, request?: Partial<HoloRequest>): Promise<{ info: HoloInfo; buffer: ArrayBuffer; release?: () => void }>;
+	/** What an object container (`.socpak`) places: models and lamps. Stages made from one need it. */
+	container?(path: string): Promise<ContainerScene>;
 	/**
 	 * A location's panorama: equirectangular, linear half-float RGBA, bottom
 	 * row first. Left out by a source that offers no locations.
@@ -152,6 +154,11 @@ export class Library {
 				return null;
 			})
 		);
+	}
+
+	/** What an object container places; `null` when it cannot be read, or the source reads none. */
+	async container(path: string): Promise<ContainerScene | null> {
+		return (await this.source.container?.(path).catch((e: unknown) => console.warn('container', path, e))) ?? null;
 	}
 
 	/** Empty when the file is missing or unreadable. */

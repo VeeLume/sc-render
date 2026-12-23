@@ -14,5 +14,6 @@ export {
 } from './library';
 export { type HoloDetail } from './holo-model';
 export { ShipView, type ShipMode, type ShipViewOptions, type SliceAxis } from './ship';
+export { DARK_BAY, STAGES, type Stage, type StageGlow, type StageLamp, type StagePiece, type StageShade } from './stage';
 export { AXIS_LOCKS, VIEW_HINT, bindWheelZoom, viewControls, type AxisLock } from './viewControls';
 export type * from './types';

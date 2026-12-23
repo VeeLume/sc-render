@@ -85,6 +85,19 @@ Nothing here may ship game data: every asset is read from the local install at r
   and curve are the game's. The list of places, and which lamps count there, are in the lab
   (`lab-catalog/src/locations.rs`); holotable reads the containers. Probe:
   `cargo run -p lab-catalog --example location_probe -- hangar`. Cells keep the inventory's light.
+- **Stages** (`Cell.setStage`, `stage.ts`): a room of the game's own pieces around a figure, lit by
+  its own lamps with the game's falloff, exposure and curve. `DARK_BAY` is the bay of the store's career
+  kit pictures, rebuilt from the kit they were made with; no place in the files has it, so where
+  the pieces stand and all of its lamps are fits by eye. Three things keep it from
+  looking harsh: the room's own light, captured where the figure stands (`capture`, two bounces);
+  lamps with a size, for wide highlights (ship locations too) and a shadow that softens with
+  distance (`game-light.ts`; needs `BasicShadowMap`); and bloom, spread before the exposure (`Film`).
+  The exposure is measured once per show, and the figure turns only about the vertical.
+  `CHARACTER_CREATOR` is read instead of built: `Assets::container_scene` (`container.rs`) gives an
+  object container's models and lamps, with each lamp's shadow, picture, clip box and the panel it
+  makes glow. A lamp with a shadow or a picture is drawn in a pass of its own, since a material has
+  16 texture slots. It was checked against a screenshot through the game's own camera: fix what
+  differs in the renderer, never by changing a lamp.
 - The lab's dev run renders a fixed item set and writes snapshots and logs to
   `%APPDATA%/icu.veelume.scitemrender/snapshots/`; compare them across renderer changes.
 

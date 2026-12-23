@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { X } from 'lucide-svelte';
 	import { Button, Picker, Segmented, Surface, storedValue } from '@veelume/ui';
-	import { AXIS_LOCKS, VIEW_HINT, type AxisLock, type Cell } from '@veelume/sc-render';
+	import { AXIS_LOCKS, STAGES, VIEW_HINT, type AxisLock, type Cell } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
 	import MotionList from '$lib/components/MotionList.svelte';
@@ -89,8 +89,18 @@
 	let log = $state<string[]>([]);
 
 	let view = $state<HTMLDivElement>();
-	/** Width / height to frame a standing figure in: the view's, down to a narrow strip. */
-	const viewAspect = () => (view?.clientHeight ? Math.min(3 / 4, view.clientWidth / view.clientHeight) : 3 / 4);
+	/**
+	 * Width / height to frame a standing figure in: the view's, but no narrower than the figure. The
+	 * cell fits itself into a narrower view, and fills it again once that grows.
+	 */
+	const viewAspect = () =>
+		view?.clientHeight ? Math.min(3 / 4, Math.max(0.35, view.clientWidth / view.clientHeight)) : 3 / 4;
+	/** The name of the stage the figure stands on; empty for the plain cell. */
+	const stageName = storedValue('try-on.stage', '', (v): v is string => typeof v === 'string');
+	$effect(() => {
+		const stage = STAGES.find((s) => s.name === stageName.value) ?? null;
+		cell?.setStage(stage).catch((e) => (error = `This scene cannot be shown: ${e}`));
+	});
 	const LIGHTS = { lightScale: 2, ambient: 0.15, toneMap: 'linear' as const, rimScale: 1, env: 2 };
 
 	function childrenOf(n: InventoryNode): ChildSpec[] {
@@ -500,6 +510,14 @@
 					options={AXIS_LOCKS.map((l) => ({ value: l.value, label: l.label }))}
 					value={axisLock}
 					onchange={(v) => (axisLock = v as AxisLock)}
+				/>
+			</section>
+			<section class="grid gap-3">
+				<h3 class="font-medium">Scene</h3>
+				<Segmented
+					options={[{ value: '', label: 'Inventory' }, ...STAGES.map((s) => ({ value: s.name, label: s.name }))]}
+					value={stageName.value}
+					onchange={(v) => (stageName.value = v)}
 				/>
 			</section>
 			<RenderLog lines={log} {error} />

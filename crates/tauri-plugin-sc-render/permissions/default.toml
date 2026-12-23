@@ -1,5 +1,5 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Load models, materials, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission."
-permissions = ["allow-load-model", "allow-load-material", "allow-load-skeleton", "allow-load-pose", "allow-load-holo", "allow-window-shown"]
+description = "Load models, materials, rooms, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission."
+permissions = ["allow-load-model", "allow-load-material", "allow-load-container", "allow-load-skeleton", "allow-load-pose", "allow-load-holo", "allow-window-shown"]

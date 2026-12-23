@@ -10,6 +10,7 @@ import { Library, type MotionData, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
 import { FaceField, faceOffsets, moveVertices } from './face';
 import { buildMaterial, lightBySurroundings, softEdges } from './materials';
+import { StageRoom, type Stage } from './stage';
 /** A tint palette: entries A, B, C and the logo. */
 export interface Palette {
 	entries: ScenePaletteEntry[];
@@ -104,6 +105,13 @@ export class Cell {
 	private windowShown = true;
 	private asking: ReturnType<typeof setTimeout> | undefined;
 
+	/** What stands around the figure instead of an empty cell. */
+	private stage: StageRoom | null = null;
+	/** Bumped per `setStage`, as `generation` is per `show`. */
+	private stageAsked = 0;
+	/** The last show's lighting, and where its model's frame is in the scene, unturned. */
+	private shown: { fx: SceneItem; opts: CellOptions; frame: THREE.Matrix4 } | null = null;
+
 	/** Cell width / height; set per item in `show`. */
 	aspect = 1;
 
@@ -135,7 +143,7 @@ export class Cell {
 		this.watch.observe(canvas);
 		this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
 		// A cell is 1 unit high; back off until it fills the vertical FOV.
-		this.camera.position.set(0, 0, -0.5 / Math.tan((FOV / 2) * DEG));
+		this.camera.position.set(0, 0, -this.distance);
 		this.camera.up.set(0, -1, 0);
 		this.camera.lookAt(0, 0, 0);
 		this.scene.add(this.ambient);
@@ -159,7 +167,8 @@ export class Cell {
 	/**
 	 * The cell as its inventory slot shows it: the game's pose and fit, no
 	 * turn, zoom or pan, `height` pixels high and as wide as the cell's aspect.
-	 * Drawn into a copy, so the view on the canvas is untouched.
+	 * On a stage, that is part of it. Drawn into a copy, so the view on the canvas
+	 * is untouched.
 	 */
 	capture(height: number): HTMLCanvasElement {
 		const width = Math.max(1, Math.round(height * this.aspect));
@@ -261,12 +270,24 @@ export class Cell {
 			log.push('superseded by a newer render');
 			return log;
 		}
-		if (this.item) this.scene.remove(this.item);
+		if (this.item) {
+			this.scene.remove(this.item);
+			// Its shapes and bones are its own; its textures are the library's.
+			this.item.traverse((o) => {
+				const mesh = o as THREE.SkinnedMesh;
+				if (mesh.isMesh) mesh.geometry.dispose();
+				if (mesh.isSkinnedMesh) mesh.skeleton.dispose();
+			});
+		}
 		// Measured standing still; from here on it may move.
 		this.rig = rig;
 		this.motions = fx.motions;
 		this.motion = motion;
 		if (motion) rig.move(motion, this.seconds());
+		// A stage faces the camera, however the figure is turned to it.
+		const frame = new THREE.Matrix4().makeRotationFromEuler(ang3([90, 0, 0]));
+		view.updateWorldMatrix(true, false);
+		this.shown = { fx, opts, frame: frame.premultiply(view.matrixWorld) };
 		// The pivot puts the bounds centre at the origin, so the turntable
 		// turns the item in place.
 		const turn = new THREE.Group();
@@ -363,9 +384,71 @@ export class Cell {
 		this.run();
 	}
 
+	/**
+	 * Stand the figure on `stage` (one of `STAGES`), lit by its lamps, or with
+	 * `null` in the plain cell and the inventory's light. Stays over the next
+	 * `show`. There the figure turns only about the vertical. Resolves with a
+	 * log of what was drawn.
+	 */
+	async setStage(stage: Stage | null): Promise<string[]> {
+		const asked = ++this.stageAsked;
+		const log: string[] = [];
+		const room = stage && (await StageRoom.build(this.lib, stage, log));
+		if (asked !== this.stageAsked) {
+			room?.dispose();
+			return log;
+		}
+		this.dropStage();
+		this.stage = room;
+		if (room) this.scene.add(room.root);
+		// The stage's soft shadow reads plain depths.
+		this.renderer.shadowMap.type = room ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+		this.scene.background = room ? new THREE.Color(0) : null;
+		this.camera.fov = stage?.fov ?? FOV;
+		this.turn?.quaternion.identity();
+		if (this.shown) this.setLights(this.shown.fx, this.shown.opts);
+		this.applyView();
+		log.push(...this.shaderErrors.splice(0));
+		return log;
+	}
+
+	private dropStage() {
+		if (!this.stage) return;
+		this.scene.remove(this.stage.root);
+		this.stage.dispose();
+		this.stage = null;
+	}
+
 	setLights(fx: SceneItem, opts: CellOptions) {
-		for (const l of this.lights) this.scene.remove(l);
+		for (const group of this.lights) {
+			this.scene.remove(group);
+			// Their shadow maps are not freed with them.
+			group.traverse((l) => l instanceof THREE.SpotLight && l.dispose());
+		}
 		this.lights = [];
+		if (this.stage && this.shown) {
+			const { frame } = this.shown;
+			const { bounce, stops } = this.stage.stage;
+			const scale = frame.getMaxScaleOnAxis();
+			this.stage.place(frame, scale, !!fx.clip?.toLowerCase().includes('female'));
+			this.lightAround(0, 1, 'game');
+			this.scene.environmentRotation.set(0, 0, 0);
+			lightBySurroundings(true);
+			this.scene.environment = null;
+			if (bounce) {
+				if (this.item) this.item.visible = false;
+				this.scene.environment = this.stage.capture(this.renderer, this.scene, frame, scale);
+				if (this.item) this.item.visible = true;
+			}
+			this.scene.environmentIntensity = bounce;
+			// Measured once per show: a turn or a step must not make it flicker.
+			this.applyView();
+			this.stage.expose(null);
+			const exposure = this.stage.meter(this.renderer, this.scene, this.camera) * 2 ** stops;
+			this.renderer.toneMappingExposure = exposure;
+			this.stage.expose(exposure);
+			return;
+		}
 		const group = new THREE.Group();
 		group.rotation.copy(ang3([90, 180, 0]));
 		// One shadow map at most, from the strongest caster: each costs a
@@ -394,21 +477,28 @@ export class Cell {
 		}
 		this.scene.add(group);
 		this.lights.push(group);
-		this.ambient.intensity = opts.ambient;
-		this.scene.environment = opts.env ? this.envMap : null;
+		this.lightAround(opts.ambient, opts.env ?? 0, opts.toneMap ?? 'linear');
+		this.renderer.toneMappingExposure = 1;
+	}
+
+	private lightAround(ambient: number, env: number, toneMap: ToneMap) {
+		this.ambient.intensity = ambient;
+		this.scene.environment = env ? this.envMap : null;
 		// The cell's up is -Y (camera.up); turn the studio so its ceiling is above the item.
 		this.scene.environmentRotation.set(Math.PI, 0, 0);
-		this.scene.environmentIntensity = opts.env ?? 0;
-		this.renderer.toneMapping = TONE_MAPS[opts.toneMap ?? 'linear'];
+		this.scene.environmentIntensity = env;
+		this.renderer.toneMapping = TONE_MAPS[toneMap];
 	}
 
 	/**
 	 * Turn the item by a pointer drag of `dx`, `dy` pixels: right turns its
 	 * front to the right (about the screen's vertical), down tips it towards
-	 * the bottom. The light rig stays put.
+	 * the bottom, except on a stage, where it stands on the floor. The light
+	 * rig stays put.
 	 */
 	rotate(dx: number, dy: number) {
 		if (!this.turn) return;
+		if (this.stage) dy = 0;
 		const perPixel = Math.PI / this.canvas.clientHeight;
 		this.camera.updateMatrixWorld();
 		const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
@@ -477,13 +567,18 @@ export class Cell {
 		return new THREE.Vector2((x - this.canvas.clientWidth / 2) / h, -(y - this.canvas.clientHeight / 2) / h);
 	}
 
+	/** How far off the camera stands for a cell to fill its field of view. */
+	private get distance(): number {
+		return 0.5 / Math.tan((this.camera.fov / 2) * DEG);
+	}
+
 	private applyView() {
 		this.camera.zoom = this.zoom * this.fit;
 		this.camera.updateProjectionMatrix();
 		const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
 		const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
 		this.camera.position
-			.set(0, 0, -0.5 / Math.tan((FOV / 2) * DEG))
+			.set(0, 0, -this.distance)
 			.addScaledVector(right, this.pan.x)
 			.addScaledVector(up, this.pan.y);
 		this.camera.updateMatrixWorld();
@@ -496,13 +591,16 @@ export class Cell {
 		this.motion = null;
 		this.run();
 		this.generation++;
+		this.stageAsked++;
+		this.dropStage();
 		this.renderer.dispose();
 		this.renderer.forceContextLoss();
 	}
 
 	render() {
-		lightBySurroundings(false);
-		this.renderer.render(this.scene, this.camera);
+		lightBySurroundings(!!this.stage);
+		if (this.stage) this.stage.draw(this.renderer, this.scene, this.camera);
+		else this.renderer.render(this.scene, this.camera);
 	}
 }
 
