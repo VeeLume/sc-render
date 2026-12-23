@@ -12,6 +12,7 @@ render.mjs check [<folder>]              made-up spheres, one per kind of materi
 render.mjs script <file.mjs> [...]       its default export gets { run, send, logs, args }; run(fn, ...) runs in the page
 
 --against <commit or folder>             run, check: compare with that commit's renderer, or with pictures made before
+--of <commit>                            draw with that commit's renderer instead of this tree's, to time both alone
 --tolerance <n>                          how far apart of 255 still counts as equal (2)
 --browser edge|chrome|webview2|<path>    (edge)
 --angle d3d11|swiftshader                swiftshader draws without a graphics card (d3d11)
@@ -31,6 +32,7 @@ function option(name, fallback) {
 	return i < 0 ? fallback : args.splice(i, 2)[1];
 }
 const against = option('against');
+const of = option('of');
 const tolerance = Number(option('tolerance', 2));
 const browserName = option('browser', 'edge');
 const angle = option('angle', 'd3d11');
@@ -182,7 +184,7 @@ async function main() {
 	}
 	const started = performance.now();
 	const madeUp = verb === 'check';
-	const [server, id] = await Promise.all([madeUp ? null : serve(), bundle()]);
+	const [server, id] = await Promise.all([madeUp ? null : serve(), bundle(of)]);
 	const browser = new Browser({ name: browserName, angle, profiles: join(WORK, 'profiles') });
 	/** Where the page with the renderer of `commit` is. */
 	const address = async (commit) => {

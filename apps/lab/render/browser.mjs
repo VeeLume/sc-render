@@ -26,6 +26,27 @@ function alive(pid) {
 	}
 }
 
+/** Take the lock of a run that was killed. Of several that try at once, one gets it. */
+function takeOver(lock) {
+	const claim = `${lock}.claim`;
+	try {
+		writeFileSync(claim, '', { flag: 'wx' });
+	} catch {
+		return false;
+	}
+	try {
+		const owner = Number(readFileSync(lock, 'utf8'));
+		if (!owner || alive(owner)) return false;
+		writeFileSync(lock, String(process.pid));
+		return true;
+	} catch {
+		// Given back in the meantime.
+		return false;
+	} finally {
+		rmSync(claim, { force: true });
+	}
+}
+
 /** A profile no other run is using. Kept, because its cache of compiled shaders saves most of a run's time. */
 function freeProfile(folder) {
 	mkdirSync(folder, { recursive: true });
@@ -35,9 +56,7 @@ function freeProfile(folder) {
 		try {
 			writeFileSync(lock, String(process.pid), { flag: 'wx' });
 		} catch {
-			const owner = Number(readFileSync(lock, 'utf8'));
-			if (!owner || alive(owner)) continue;
-			writeFileSync(lock, String(process.pid));
+			if (!takeOver(lock)) continue;
 		}
 		return { dir, free: () => rmSync(lock, { force: true }) };
 	}
