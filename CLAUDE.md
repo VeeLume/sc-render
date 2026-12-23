@@ -72,8 +72,13 @@ Nothing here may ship game data: every asset is read from the local install at r
   (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's.
 - **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in
   Rust (`Assets::motion`, `/motion`); `CharacterRig.follow` / `move` carry bones, worn items and
-  added bones along. The figure is framed, and `capture` taken, in the still pose. Cloth and
-  straps stay stiff.
+  added bones along. Clips are layered in Rust (`motion.rs`): one that moves only part of the
+  body plays over the idle, one that adds to a pose over the game's stand (over the idle its hands
+  land in the face), and `over` lays a second on top for the upper body, the way the game's
+  Mannequin tables (`Players/playerMotionAimPoseCorrection.adb`) hold a carried weapon. Clips that
+  travel are held on the spot. The figure is framed, and `capture` taken, in the still pose. Cloth
+  and straps stay stiff. `play` also takes a clip's path: the lab's Try on page lists every one
+  (`lab-catalog/src/motions.rs`), to choose which the library offers (`motions()` in `scene.rs`).
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure

@@ -44,6 +44,8 @@ pub struct SceneMotion {
     pub id: String,
     /// The `.caf` for this character's skeleton.
     pub clip: String,
+    /// One laid on top for the upper body.
+    pub over: Option<String>,
 }
 
 /// One item's geometry and what hangs on it.
@@ -276,22 +278,29 @@ impl SceneItem {
 /// What the two player skeletons can play. The idle is the one of the game's
 /// character customizer: ten seconds that end where they start.
 fn motions(skeleton: &str) -> Vec<SceneMotion> {
-    let s = skeleton.to_ascii_lowercase();
-    let idle = if s.ends_with("bhm_skeleton_v7.chr") {
-        "animations/characters/human/male_v7/pu_char_customizer/pu_char_custom_idle_m_01.caf"
-    } else if s.ends_with("bhf_skeleton_v2.chr") {
-        "animations/characters/human/female_v2/pu_char_customizer/pu_char_custom_idle_f_01.caf"
-    } else {
-        return Vec::new();
-    };
-    vec![SceneMotion {
+    let idle = idle_clip(skeleton).map(|clip| SceneMotion {
         id: "idle".to_string(),
-        clip: idle.to_string(),
-    }]
+        clip: clip.to_string(),
+        over: None,
+    });
+    idle.into_iter().collect()
+}
+
+pub(crate) fn idle_clip(skeleton: &str) -> Option<&'static str> {
+    let s = skeleton.to_ascii_lowercase();
+    if s.ends_with("bhm_skeleton_v7.chr") {
+        Some("animations/characters/human/male_v7/pu_char_customizer/pu_char_custom_idle_m_01.caf")
+    } else if s.ends_with("bhf_skeleton_v2.chr") {
+        Some(
+            "animations/characters/human/female_v2/pu_char_customizer/pu_char_custom_idle_f_01.caf",
+        )
+    } else {
+        None
+    }
 }
 
 /// The game's own idle stand, unarmed, for the two player skeletons.
-fn standing_clip(skeleton: &str) -> Option<&'static str> {
+pub(crate) fn standing_clip(skeleton: &str) -> Option<&'static str> {
     let s = skeleton.to_ascii_lowercase();
     if s.ends_with("bhm_skeleton_v7.chr") {
         Some(

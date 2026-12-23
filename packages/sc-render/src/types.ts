@@ -333,7 +333,11 @@ id: string;
 /**
  * The `.caf` for this character's skeleton.
  */
-clip: string }
+clip: string; 
+/**
+ * One laid on top for the upper body.
+ */
+over: string | null }
 
 /**
  * A palette's logo and the colours of its three parts, which also recolour

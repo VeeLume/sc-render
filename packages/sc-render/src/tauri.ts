@@ -73,8 +73,8 @@ export function tauriSource(install?: string): RenderSource {
 		},
 		material: (path) => invoke<MaterialInfo>('plugin:sc-render|load_material', { path, ...from }),
 		pose: (skeleton, clip) => invoke<BoneInfo[]>('plugin:sc-render|load_pose', { skeleton, clip, ...from }),
-		async motion(skeleton, clip) {
-			const buf = await fetchBytes(url('motion', { path: clip, skeleton, ...from }));
+		async motion(skeleton, clip, over) {
+			const buf = await fetchBytes(url('motion', { path: clip, skeleton, ...(over ? { over } : {}), ...from }));
 			const view = new DataView(buf);
 			const [fps, frames, bones] = [0, 4, 8].map((o) => view.getUint32(o, true));
 			return { fps, frames, bones, data: new Float32Array(buf, 12) };

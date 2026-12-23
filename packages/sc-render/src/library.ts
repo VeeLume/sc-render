@@ -68,10 +68,10 @@ export interface RenderSource {
 	 */
 	pose?(skeleton: string, clip: string): Promise<BoneInfo[]>;
 	/**
-	 * A whole animation (`SceneItem.motions`) on a skeleton. Characters stand
-	 * still on a source without it.
+	 * A whole animation (`SceneItem.motions`) on a skeleton, with `over` laid
+	 * on top for the upper body. Characters stand still on a source without it.
 	 */
-	motion?(skeleton: string, clip: string): Promise<MotionData>;
+	motion?(skeleton: string, clip: string, over?: string | null): Promise<MotionData>;
 	/**
 	 * Whether the window is showing, for a host whose page is not told when it
 	 * is minimised or hidden. Asked once a second while something moves.
@@ -165,10 +165,10 @@ export class Library {
 	}
 
 	/** A whole animation; `null` from a source that has none. Only the latest is kept. */
-	motion(skeleton: string, clip: string): Promise<MotionData | null> {
-		const key = `${skeleton}|${clip}`.toLowerCase();
+	motion(skeleton: string, clip: string, over: string | null = null): Promise<MotionData | null> {
+		const key = `${skeleton}|${clip}|${over}`.toLowerCase();
 		if (this.latestMotion?.key !== key) {
-			const data = this.source.motion?.(skeleton, clip) ?? Promise.resolve(null);
+			const data = this.source.motion?.(skeleton, clip, over) ?? Promise.resolve(null);
 			this.latestMotion = { key, data };
 			data.catch(() => {
 				if (this.latestMotion?.data === data) this.latestMotion = null;

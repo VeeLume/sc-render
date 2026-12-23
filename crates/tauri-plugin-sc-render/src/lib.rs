@@ -22,8 +22,8 @@
 //! - `scr://localhost/texture?path=…&kind=color|normal|gloss|normal_gloss&max=1024`:
 //!   header (width, height, sRGB flag, level count, levels left out for `max`
 //!   as `u32` LE), then every level's RGBA8, largest first, each half the one before.
-//! - `scr://localhost/motion?path=…&skeleton=…`: an animation on a skeleton;
-//!   header (frames per second, frame count, bone count as `u32` LE), then
+//! - `scr://localhost/motion?path=…&skeleton=…&over=…`: an animation on a skeleton,
+//!   optionally with another on top for the upper body; header (frames per second, frame count, bone count as `u32` LE), then
 //!   [`Motion::data`] as `f32` LE.
 //! - `scr://localhost/hue_lut`: header (width, height, depth as `u32` LE),
 //!   then RGBA8.
@@ -617,7 +617,7 @@ fn serve(state: &RenderState, request: &Request<Vec<u8>>) -> Result<Vec<u8>, Str
             let skeleton = query.get("skeleton").ok_or("missing skeleton")?;
             let m = state
                 .requested(install)?
-                .motion(skeleton, path)
+                .motion(skeleton, path, query.get("over").map(String::as_str))
                 .map_err(|e| e.to_string())?;
             let mut out = Vec::with_capacity(12 + m.data.len() * 4);
             for n in [m.fps, m.frames, m.bones] {

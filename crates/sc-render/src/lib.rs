@@ -11,6 +11,7 @@
 mod holo;
 mod location;
 mod model;
+mod motion;
 mod outfit;
 mod scene;
 mod ship;
@@ -147,31 +148,46 @@ impl Assets {
             .collect())
     }
 
-    /// Every frame of an animation (`.caf`) on a skeleton. Bones the clip
-    /// leaves out keep their place relative to their parent.
-    pub fn motion(&self, skeleton: &str, clip: &str) -> Result<Motion> {
+    /// Every frame of an animation (`.caf`) on a skeleton. `over` is laid on
+    /// top of it for the upper body, from the lower spine up: the game holds a
+    /// lowered rifle that way over whatever the legs do. A clip packed in a
+    /// `.dba` is `<file>.dba#<name>.caf`.
+    ///
+    /// On the two player skeletons the game's stand lies under everything, and
+    /// a clip that moves only part of the body plays over the idle; one that adds
+    /// to a pose plays over the stand, which it is made for. On any other, bones the clip leaves out keep their place
+    /// relative to their parent.
+    pub fn motion(&self, skeleton: &str, clip: &str, over: Option<&str>) -> Result<Motion> {
         let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
-        let clips = sc_extract::AnimationClips::read(&self.source, clip)?;
-        let mut pose = sc_extract::Pose::new(&s);
-        let clip = clips.clips.first();
-        let frames = clip.map_or(1, |c| u32::from(c.last_frame()) + 1);
-        let mut data = Vec::with_capacity(frames as usize * s.bones.len() * Motion::STRIDE);
-        for frame in 0..frames {
-            pose.reset();
-            if let Some(clip) = clip {
-                pose.apply(clip, frame as f32, 1.0);
-            }
-            for at in pose.model_space() {
-                data.extend(at.position);
-                data.extend(at.rotation);
-            }
+        let read = |path: &str| -> Result<Option<sc_extract::AnimationClip>> {
+            let (file, name) = path.split_once('#').unwrap_or((path, ""));
+            let clips = sc_extract::AnimationClips::read(&self.source, file)?;
+            // Names in a `.dba` can have stray bytes in front.
+            let is_it = |c: &sc_extract::AnimationClip| {
+                let packed = c.name.replace('\\', "/").to_ascii_lowercase();
+                packed.ends_with(&name.to_ascii_lowercase())
+            };
+            Ok(clips.clips.into_iter().find(is_it))
+        };
+        let stance = match scene::standing_clip(skeleton) {
+            Some(p) => read(p)?,
+            None => None,
+        };
+        let mut base = read(clip)?;
+        let mut top = over.map(read).transpose()?.flatten();
+        if let Some(top) = &mut top {
+            motion::keep_upper_body(top, &s);
+        } else if base.as_ref().is_some_and(|c| motion::is_partial(c, &s))
+            && let Some(idle) = scene::idle_clip(skeleton)
+        {
+            top = std::mem::replace(&mut base, read(idle)?);
         }
-        Ok(Motion {
-            fps: clip.map_or(30, |c| u32::from(c.fps.max(1))),
-            frames,
-            bones: s.bones.len() as u32,
-            data,
-        })
+        Ok(motion::sample(
+            &s,
+            stance.as_ref(),
+            base.as_ref(),
+            top.as_ref(),
+        ))
     }
 
     /// A `.mtl` file (authored path, extension optional).

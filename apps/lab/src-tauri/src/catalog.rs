@@ -108,6 +108,13 @@ pub async fn try_on(
     .await
 }
 
+/// Every animation the game has for a body: `.caf` paths, in a `.dba` as `<file>.dba#<path>`.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_motions(app: AppHandle, body: Body) -> Result<Vec<String>, String> {
+    blocking(move || Ok(lab_catalog::motions(&*app.sc_render().assets()?, body))).await
+}
+
 /// The locations a ship can be shown in: id and label.
 #[tauri::command]
 #[specta::specta]

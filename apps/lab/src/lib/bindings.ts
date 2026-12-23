@@ -88,6 +88,17 @@ async tryOn(body: Body, character: ChildSpec | null, worn: string[]) : Promise<R
 }
 },
 /**
+ * Every animation the game has for a body: `.caf` paths, in a `.dba` as `<file>.dba#<path>`.
+ */
+async listMotions(body: Body) : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_motions", { body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A Starlume inventory dump, resolved; by default the dev build's
  * `%APPDATA%/starlume-dev/dossier/inventory.json`.
  */
@@ -481,7 +492,11 @@ id: string;
 /**
  * The `.caf` for this character's skeleton.
  */
-clip: string }
+clip: string; 
+/**
+ * One laid on top for the upper body.
+ */
+over: string | null }
 /**
  * A palette's logo and the colours of its three parts, which also recolour
  * the stencils of materials that ask for the palette's.

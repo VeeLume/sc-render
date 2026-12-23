@@ -5,6 +5,7 @@
 	import { AXIS_LOCKS, VIEW_HINT, type AxisLock, type Cell } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
+	import MotionList from '$lib/components/MotionList.svelte';
 	import RenderLog from '$lib/components/RenderLog.svelte';
 	import {
 		commands,
@@ -101,12 +102,55 @@
 	const names = (guids: string[]) =>
 		new Intl.ListFormat('en').format(guids.map((g) => wearables.get(g)?.label ?? g));
 
-	/** The character shifts and breathes; a mannequin never does. */
-	let moving = $state(true);
-	const motion = $derived(moving && figure === 'character' ? 'idle' : null);
-	function setMoving(next: boolean) {
-		moving = next;
-		cell?.play(motion).catch((e) => (error = String(e)));
+	/** What the figure does: stand still (`null`), the game's `idle`, or one of `clips` by path. */
+	let motion = $state<string | null>(null);
+	/** One of `clips` laid on top of it for the upper body. */
+	let over = $state<string | null>(null);
+	/** Which of the two a pick from the list sets. */
+	let layer = $state<'body' | 'top'>('body');
+	/** The middle column lists animations instead of a slot's items. */
+	let browsing = $state(false);
+	/** Every animation of the body, once the list was opened. */
+	let clips = $state.raw<string[]>([]);
+	const fileName = (clip: string | null) =>
+		clip?.endsWith('.caf') ? clip.slice(clip.lastIndexOf('/') + 1, -'.caf'.length) : null;
+	const clipName = $derived(fileName(motion));
+	const motionLabel = $derived(clipName ?? (motion === 'idle' ? 'Idle' : 'Still'));
+	const overName = $derived(fileName(over));
+
+	function play(next: string | null, top: string | null) {
+		// Something on top needs a body under it.
+		motion = top && !next ? 'idle' : next;
+		over = top;
+		error = null;
+		const [m, o] = [motion, over];
+		cell?.play(m, o).catch((e) => {
+			if (motion === m && over === o) error = `This animation cannot be played: ${e}`;
+		});
+	}
+
+	async function browse() {
+		browsing = true;
+		if (!clips.length) await loadClips();
+	}
+
+	async function loadClips() {
+		const of = body;
+		const res = await commands.listMotions(of);
+		if (of !== body) return;
+		if (res.status === 'ok') clips = res.data;
+		else error = res.error;
+	}
+
+	/** The same animations for the other body; without one, the idle and nothing on top. */
+	async function carryOver(from: Body) {
+		// The old list stays up meanwhile, so the search in it does too.
+		if (browsing || clipName || over) await loadClips();
+		else clips = [];
+		const [a, b] = from === 'Female' ? ['/female_v2/', '/male_v7/'] : ['/male_v7/', '/female_v2/'];
+		const same = (clip: string) => clips.find((c) => c === clip.replaceAll(a, b)) ?? null;
+		if (motion && clipName) motion = same(motion) ?? 'idle';
+		if (over) over = same(over);
 	}
 
 	/** Bumped per request; a slower earlier render does not overwrite a newer one. */
@@ -131,7 +175,8 @@
 			const { scene, left_out } = res.data;
 			worn = next.filter((g) => !left_out.includes(g));
 			notice = describe(left_out, added);
-			await cell.play(motion);
+			// An animation that cannot be read must not keep the clothes off; `show` logs it.
+			await cell.play(motion, over).catch(() => {});
 			const shown = await cell.show({ ...scene, aspect: viewAspect() }, LIGHTS, rendered, who ? looks : undefined);
 			if (mine !== request) return;
 			log = shown;
@@ -161,11 +206,15 @@
 	}
 
 	/** Dress another figure in the same outfit. */
-	function change(f: typeof figure, b: Body) {
+	async function change(f: typeof figure, b: Body) {
+		const from = body;
+		// The character shifts and breathes; a mannequin stands still unless told otherwise.
+		if (f !== figure && !clipName && !over) motion = f === 'character' ? 'idle' : null;
 		figure = f;
 		body = b;
 		rendered = false;
-		wear(worn);
+		if (b !== from) await carryOver(from);
+		await wear(worn);
 	}
 
 	/** What the character has on in the inventory dump. */
@@ -282,17 +331,29 @@
 					{/if}
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto p-2">
+					<button
+						type="button"
+						class="block w-full rounded-md px-2 py-1 text-left {browsing ? 'bg-accent' : 'hover:bg-accent/50'}"
+						aria-pressed={browsing}
+						onclick={browse}
+					>
+						<span class="block">Animation</span>
+						<span class="block truncate text-xs text-muted-foreground" title={overName ?? motionLabel}>{overName ?? motionLabel}</span>
+					</button>
 					{#each GROUPS as g (g.label)}
 						<h3 class="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{g.label}</h3>
 						<ul>
 							{#each g.slots as s (s.id)}
 								{@const item = wornIn.get(s.id)}
-								<li class="flex items-center rounded-md {slot === s ? 'bg-accent' : 'hover:bg-accent/50'}">
+								<li class="flex items-center rounded-md {!browsing && slot === s ? 'bg-accent' : 'hover:bg-accent/50'}">
 									<button
 										type="button"
 										class="min-w-0 flex-1 px-2 py-1 text-left"
-										aria-pressed={slot === s}
-										onclick={() => (slot = s)}
+										aria-pressed={!browsing && slot === s}
+										onclick={() => {
+											slot = s;
+											browsing = false;
+										}}
 									>
 										<span class="block">{s.label}</span>
 										<span class="block truncate text-xs text-muted-foreground" title={item?.label}>
@@ -320,12 +381,53 @@
 					<Button variant="outline" disabled={!worn.length} onclick={() => wear([])}>Take everything off</Button>
 				</div>
 			</aside>
-			<section class="flex w-64 shrink-0 flex-col overflow-hidden rounded-lg border bg-card text-sm">
+			<section
+				class="flex shrink-0 flex-col overflow-hidden rounded-lg border bg-card text-sm {browsing ? 'w-80' : 'w-64'}"
+			>
 				<div class="flex h-12 shrink-0 items-center justify-between border-b px-3">
-					<h2 class="font-semibold">{slot.label}</h2>
-					<span class="text-xs text-muted-foreground tabular-nums">{choices.length}</span>
+					<h2 class="font-semibold">{browsing ? 'Animation' : slot.label}</h2>
+					{#if browsing}
+						<Segmented
+							options={[
+								{ value: 'body', label: 'Body' },
+								{ value: 'top', label: 'On top' }
+							]}
+							value={layer}
+							onchange={(v) => (layer = v as typeof layer)}
+						/>
+					{:else}
+						<span class="text-xs text-muted-foreground tabular-nums">{choices.length}</span>
+					{/if}
 				</div>
-				{#if loading}
+				{#if browsing}
+					<div class="flex shrink-0 items-center gap-3 border-b p-3">
+						{#if layer === 'body'}
+							<p class="min-w-0 flex-1 text-xs text-muted-foreground">What the whole body does.</p>
+							<Segmented
+								options={[
+									{ value: 'idle', label: 'Idle' },
+									{ value: 'still', label: 'Still' }
+								]}
+								value={clipName ? '' : (motion ?? 'still')}
+								onchange={(v) => play(v === 'idle' ? 'idle' : null, v === 'idle' ? over : null)}
+							/>
+						{:else}
+							<p class="min-w-0 flex-1 text-xs text-muted-foreground">
+								Laid over it for the upper body, such as a carried weapon.
+							</p>
+							<Button variant="outline" disabled={!over} onclick={() => play(motion, null)}>None</Button>
+						{/if}
+					</div>
+				{/if}
+				{#if browsing && clips.length}
+					<MotionList
+						{clips}
+						playing={layer === 'body' ? motion : over}
+						onplay={(clip) => (layer === 'body' ? play(clip, over) : play(motion, clip))}
+					/>
+				{:else if browsing}
+					<p class="p-3 text-muted-foreground">Loading the animations…</p>
+				{:else if loading}
 					<p class="p-3 text-muted-foreground">Loading the items…</p>
 				{:else}
 					{#key slot.id}
@@ -358,6 +460,24 @@
 			</section>
 			<div bind:this={view} class="relative min-w-0 flex-1">
 				<Viewport source={tauriSource()} bind:cell {axisLock} {busy} class="rounded-lg border bg-[#1c2632]" />
+				{#if clipName || overName}
+					<!-- Selectable: a pick for an app is told by its name. -->
+					<dl
+						class="absolute top-3 left-3 grid max-w-[calc(100%-1.5rem)] gap-1 rounded-md border bg-card/90 px-3 py-2 text-sm
+						       break-words select-text"
+					>
+						<div>
+							{#if overName}<dt class="text-xs text-muted-foreground">Body</dt>{/if}
+							<dd>{motionLabel}</dd>
+						</div>
+						{#if overName}
+							<div>
+								<dt class="text-xs text-muted-foreground">On top</dt>
+								<dd>{overName}</dd>
+							</div>
+						{/if}
+					</dl>
+				{/if}
 				{#if error || notice}
 					<p
 						role="status"
@@ -381,16 +501,6 @@
 					value={axisLock}
 					onchange={(v) => (axisLock = v as AxisLock)}
 				/>
-				{#if figure === 'character'}
-					<Segmented
-						options={[
-							{ value: 'idle', label: 'Idle' },
-							{ value: 'still', label: 'Still' }
-						]}
-						value={moving ? 'idle' : 'still'}
-						onchange={(v) => setMoving(v === 'idle')}
-					/>
-				{/if}
 			</section>
 			<RenderLog lines={log} {error} />
 		</div>

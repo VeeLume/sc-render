@@ -91,8 +91,9 @@ export class Cell {
 	/** The shown item's skeleton and what it can play. */
 	private rig: CharacterRig | null = null;
 	private motions: SceneMotion[] = [];
-	/** What `play` asked for, by `SceneMotion.id`; stays over the next `show`. */
+	/** What `play` asked for: a `SceneMotion.id` or a clip, and one on top; stays over the next `show`. */
 	private playing: string | null = null;
+	private over: string | null = null;
 	private motion: MotionData | null = null;
 	private started = 0;
 	private tick = 0;
@@ -212,7 +213,7 @@ export class Cell {
 		await rig.init(pose ?? character, fx.clip);
 		for (const n of rig.notes) log.push(`pose: ${n}`);
 		const model = await buildItem(this.lib, fx.root, log, 0, rig, looks, new Map());
-		const wanted = this.playing;
+		const [wanted, wantedOver] = [this.playing, this.over];
 		const motion = await this.motionFor(rig, fx.motions).catch((e: unknown) => {
 			log.push(`motion ${this.playing}: ${e}`);
 			return null;
@@ -284,24 +285,26 @@ export class Cell {
 		this.applyView();
 		this.run();
 		// Asked for something else while this one was loading.
-		if (wanted !== this.playing) await this.play(this.playing);
+		if (wanted !== this.playing || wantedOver !== this.over) await this.play(this.playing, this.over);
 		log.push(...this.shaderErrors.splice(0));
 		return log;
 	}
 
 	/**
-	 * Play one of the shown item's motions (`SceneItem.motions`, by id) over
-	 * and over, or `null` to stand still again. The next `show` goes on with
-	 * it. Frames are drawn only while the canvas is on screen and its window
+	 * Play one of the shown item's motions (`SceneItem.motions`, by id, or any
+	 * `.caf` for its skeleton, by path) over and over, or `null` to stand
+	 * still again. `over` is a `.caf` laid on top for the upper body, in
+	 * place of the motion's own. The next `show` goes on with it. Frames are drawn only while the canvas is on screen and its window
 	 * shows (`RenderSource.shown`). Rejects if it cannot be read.
 	 */
-	async play(id: string | null): Promise<void> {
-		if (id !== this.playing) this.started = performance.now();
+	async play(id: string | null, over: string | null = null): Promise<void> {
+		if (id !== this.playing || over !== this.over) this.started = performance.now();
 		this.playing = id;
+		this.over = over;
 		const { rig, motions } = this;
 		if (!rig) return;
 		const motion = await this.motionFor(rig, motions);
-		if (rig !== this.rig || id !== this.playing) return;
+		if (rig !== this.rig || id !== this.playing || over !== this.over) return;
 		this.motion = motion;
 		rig.move(motion, this.seconds());
 		this.render();
@@ -309,8 +312,10 @@ export class Cell {
 	}
 
 	private async motionFor(rig: CharacterRig, motions: SceneMotion[]): Promise<MotionData | null> {
-		const clip = motions.find((m) => m.id === this.playing)?.clip;
-		return clip ? rig.motion(clip) : null;
+		const id = this.playing;
+		const known = motions.find((m) => m.id === id);
+		const clip = known?.clip ?? (id?.endsWith('.caf') ? id : undefined);
+		return clip ? rig.motion(clip, this.over ?? known?.over ?? null) : null;
 	}
 
 	private seconds(): number {
@@ -319,12 +324,14 @@ export class Cell {
 
 	/** Draw frame after frame for as long as something moves in view. */
 	private run() {
-		if (!this.motion || !this.inView) {
+		// A held pose has one frame, and that is drawn already.
+		const moves = !!this.motion && this.motion.frames > 1;
+		if (!moves || !this.inView) {
 			clearTimeout(this.asking);
 			this.asking = undefined;
 			this.windowShown = true;
 		} else this.asking ??= setTimeout(() => this.askShown(), 1000);
-		if (!this.motion || !this.inView || !this.windowShown) {
+		if (!moves || !this.inView || !this.windowShown) {
 			cancelAnimationFrame(this.tick);
 			this.tick = 0;
 			return;
@@ -626,9 +633,9 @@ class CharacterRig {
 	}
 
 	/** A clip on this skeleton; `null` when nothing here can move. */
-	async motion(clip: string): Promise<MotionData | null> {
+	async motion(clip: string, over: string | null = null): Promise<MotionData | null> {
 		const chr = this.root.skeleton;
-		return this.posing && chr ? this.lib.motion(chr, clip) : null;
+		return this.posing && chr ? this.lib.motion(chr, clip, over) : null;
 	}
 
 	skinBones(skin: string): Promise<BoneInfo[]> {
