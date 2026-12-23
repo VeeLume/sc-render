@@ -18,8 +18,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 specta = { workspace = true, optional = true }
-# CHF (saved character) parsing; MIT, pinned to a commit like starchar does.
-starbreaker-chf = { git = "https://github.com/diogotr7/StarBreaker", rev = "4aba5e3ea07f2f2a656c67b1d9f06cc8a89a42a6" }
+# Saved characters (`.chf`) and face shapes (`.dna`); MIT, pinned to a commit.
+starbreaker-chf = { git = "https://github.com/diogotr7/StarBreaker", rev = "1ce32d1bd82a8554d0be09bcab1aa2aa021839c6" }
+starbreaker-dna = { git = "https://github.com/diogotr7/StarBreaker", rev = "1ce32d1bd82a8554d0be09bcab1aa2aa021839c6" }
 
 [features]
 default = []

@@ -21,7 +21,7 @@ pub use location::{Location, LocationLight, Room, Star, Surroundings, Surroundin
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use outfit::{Outfit, character_scene, mannequin_scene};
 pub use scene::{
-    Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteDecal,
+    Fallback, MeshShape, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteDecal,
     ScenePaletteEntry, ScenePart, ScenePiece,
 };
 pub use ship::{InteriorBrush, NodePart, ShipScene};

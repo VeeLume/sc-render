@@ -123,7 +123,8 @@ async listCharacterFiles() : Promise<Result<CharacterFile[], string>> {
 }
 },
 /**
- * A saved character's colour overrides (hair and brow dye, eye and skin).
+ * What a saved character changes on its items: hair dye, eyes, skin, makeup
+ * and the shape of its face.
  */
 async characterLook(path: string) : Promise<Result<CharacterLook, string>> {
     try {
@@ -245,7 +246,7 @@ name: string; path: string;
  */
 modified: number }
 /**
- * A character's colour overrides, one entry per item that has any.
+ * What a character changes on its items, one entry per item that has any.
  */
 export type CharacterLook = { parts: PartLook[] }
 /**
@@ -344,12 +345,25 @@ range: number;
  */
 bulb_radius: number }
 /**
+ * How a mesh differs from its file.
+ */
+export type MeshShape = { 
+/**
+ * The geometry file, lower case.
+ */
+geometry: string; 
+/**
+ * Metres each vertex moves: x, y, z in file order.
+ */
+offsets: number[] }
+/**
  * A hull mesh node and the damage part it belongs to.
  */
 export type NodePart = { node: string; part: string }
 /**
- * Colour overrides for one item of a character (a saved character's hair
- * dye, eye and skin colour), applied by the materials that read them.
+ * What a saved character changes on one of its items: hair dye, eye and skin
+ * colour, makeup. The names are the shader's own parameters and slots, and
+ * each value takes the place of the material's.
  */
 export type PartLook = { 
 /**
@@ -361,13 +375,30 @@ item: string;
  */
 material: string; 
 /**
+ * The `.mtl` the item wears instead of its own (a head's skin).
+ */
+material_file: string | null; 
+/**
+ * The submaterials the values are for; the others keep their own.
+ */
+submaterials: number[]; 
+/**
+ * Texture files by slot (`TexSlot13`).
+ */
+textures: ([string, string])[]; 
+/**
  * Named numbers (`DyeAmount`, `BaseMelanin`).
  */
 params: ([string, number])[]; 
 /**
- * Named colours, sRGB bytes (`HairDyeColor1`, `EyeColor`).
+ * Named colours, sRGB bytes (`DyeColor`, `FinalSkinTone`).
  */
-colors: ([string, [number, number, number]])[] }
+colors: ([string, [number, number, number]])[]; 
+/**
+ * On a head: the face. What the head carries and has no shape of its own
+ * (hair, brows) follows the head's surface.
+ */
+shapes: MeshShape[] }
 /**
  * A room as a box, metres from where its panorama was captured.
  */

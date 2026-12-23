@@ -1,20 +1,25 @@
-//! Character colours from the game's saved characters (`.chf`, in the
-//! install's `user/client/0/customcharacters`): hair and brow dye, eye and
-//! skin colour, keyed by the item they apply to.
+//! The look of the game's saved characters (`.chf`, in the install's
+//! `user/client/0/customcharacters`): hair and brow dye, eye and skin colour,
+//! the head's own skin, makeup and shape, keyed by the item they apply to.
 //!
 //! A `.chf` lists the character's items (a port tree of item GUIDs) and,
 //! separately, material overrides by name. Nothing in the file links a
 //! material to an item, so they pair by CIG's own naming (`hair_itemport` ↔
 //! `HairDyeMaterial`); see [`PORT_MATERIALS`]. Parsing is StarBreaker's
 //! `starbreaker-chf`, whose name tables turn the hashed names into strings.
+//! Material and texture ids are looked up in the character customizer's
+//! record ([`LookFiles`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use sc_render::PartLook;
+use sc_extract::{Datacore, Guid, svarog_datacore};
+use sc_render::{Assets, PartLook};
+use svarog_datacore::Value as Dcb;
 
 use crate::{Error, Result};
 
@@ -29,7 +34,7 @@ pub struct CharacterFile {
     pub modified: f64,
 }
 
-/// A character's colour overrides, one entry per item that has any.
+/// What a character changes on its items, one entry per item that has any.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CharacterLook {
@@ -37,15 +42,77 @@ pub struct CharacterLook {
 }
 
 /// Which `.chf` material colours the item on which port. The pairing is by
-/// name because the file has no other link; unknown ports are skipped.
-const PORT_MATERIALS: &[(&str, &str)] = &[
-    ("body_itemport", "BodyMaterial"),
-    ("head_itemport", "Head Material"),
-    ("eyes_itemport", "EyeMaterial"),
-    ("hair_itemport", "HairDyeMaterial"),
-    ("eyebrow_itemport", "EyebrowDyeMaterial"),
-    ("beard_itemport", "BeardDyeMaterial"),
+/// name because the file has no other link; unknown ports are skipped. Last,
+/// the submaterials the customizer edits there (`submaterialsToEdit` of its
+/// `customizableMaterials`): the skin under the brows is not dyed.
+const PORT_MATERIALS: &[(&str, &str, &[u32])] = &[
+    ("body_itemport", "BodyMaterial", &[0, 1]),
+    ("head_itemport", "Head Material", &[0]),
+    ("eyes_itemport", "EyeMaterial", &[0]),
+    ("hair_itemport", "HairDyeMaterial", &[0]),
+    ("eyebrow_itemport", "EyebrowDyeMaterial", &[0]),
+    ("beard_itemport", "BeardDyeMaterial", &[0]),
+    (
+        "universal_scalp_itemport",
+        "UniversalScalpMaterial",
+        SCALP_SUBMATERIALS,
+    ),
 ];
+const SCALP_SUBMATERIALS: &[u32] = &[1, 2];
+
+/// The shader parameter each colour of the file sets (StarBreaker's
+/// `chf_manual_names.tsv`). Any other colour is a whole number under the
+/// parameter's own name, stored in the red byte (`Makeup1NumTilesU`).
+const COLOR_PARAMS: &[(&str, &str)] = &[
+    ("BodyColor", "FinalSkinTone"),
+    ("EyeColor", "IrisColor"),
+    ("DyeColor", "DyeColor"),
+    ("BaseTintColor", "BaseTintColor"),
+    ("EyeMakeupColor1", "Makeup1DiffuseR"),
+    ("EyeMakeupColor2", "Makeup1DiffuseG"),
+    ("EyeMakeupColor3", "Makeup1DiffuseB"),
+    ("CheekMakeupColor1", "Makeup2DiffuseR"),
+    ("CheekMakeupColor2", "Makeup2DiffuseG"),
+    ("CheekMakeupColor3", "Makeup2DiffuseB"),
+    ("LipMakeupColor1", "Makeup3DiffuseR"),
+    ("LipMakeupColor2", "Makeup3DiffuseG"),
+    ("LipMakeupColor3", "Makeup3DiffuseB"),
+];
+
+/// The material and texture files a saved character names by id: the
+/// `materialLookupTable` of the customizer's `SCharacterGenerationParams`.
+pub(crate) struct LookFiles(HashMap<Guid, String>);
+
+impl LookFiles {
+    /// Read untyped: the generated types would cost a big DataCore feature.
+    pub(crate) fn build(datacore: &Datacore) -> Self {
+        let db = datacore.db();
+        let mut files = HashMap::new();
+        for record in db.records_by_type("SCharacterGenerationParams") {
+            let Some(table) = record.get_instance("materialLookupTable") else {
+                continue;
+            };
+            for list in ["materials", "textures"] {
+                for entry in table.get_array(list).into_iter().flatten() {
+                    let (Dcb::ClassRef(r) | Dcb::StrongPointer(Some(r))) = entry else {
+                        continue;
+                    };
+                    let entry = db.instance(r.struct_index, r.instance_index);
+                    if let (Some(id), Some(file)) =
+                        (entry.get_guid("guid"), entry.get_str("filePath"))
+                    {
+                        files.insert(id, file.to_string());
+                    }
+                }
+            }
+        }
+        Self(files)
+    }
+
+    fn get(&self, id: &Value) -> Option<String> {
+        self.0.get(&id.as_str()?.parse().ok()?).cloned()
+    }
+}
 
 /// The install's saved characters, newest first.
 pub fn character_files() -> Result<Vec<CharacterFile>> {
@@ -79,51 +146,105 @@ fn modified(p: &Path) -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Read a `.chf` file's colour overrides.
-pub fn character_look(path: impl Into<PathBuf>) -> Result<CharacterLook> {
+/// Read what a `.chf` file changes on its character's items.
+pub(crate) fn character_look(
+    assets: &Assets,
+    files: &LookFiles,
+    path: impl Into<PathBuf>,
+) -> Result<CharacterLook> {
     let path = path.into();
     let bytes =
         std::fs::read(&path).map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let json = starbreaker_chf::chf_to_json(&bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let v: Value = serde_json::from_str(&json).map_err(|e| Error::Catalog(e.to_string()))?;
+    // Worth having without its face.
+    let mut face = crate::face::face_shapes(assets, &v["dna"]).unwrap_or_default();
     let mut items = Vec::new();
     collect_ports(&v["itemport"], &mut items);
     let parts = items
-        .into_iter()
+        .iter()
         .filter_map(|(port, item)| {
-            let material = PORT_MATERIALS.iter().find(|(p, _)| *p == port)?.1;
+            let (_, material, submaterials) = PORT_MATERIALS.iter().find(|(p, ..)| p == port)?;
             let m = v["materials"]
                 .as_array()?
                 .iter()
-                .find(|m| m["name"].as_str() == Some(material))?;
+                .find(|m| m["name"].as_str() == Some(*material))?;
             let subs = m["sub_materials"].as_array()?;
-            let params = subs
+            let mut params: Vec<(String, f32)> = subs
                 .iter()
                 .flat_map(|s| s["material_params"].as_array().into_iter().flatten())
                 .filter_map(|p| {
                     Some((p["name"].as_str()?.to_string(), p["value"].as_f64()? as f32))
                 })
                 .collect();
-            let colors = subs
+            let mut colors = Vec::new();
+            for c in subs
                 .iter()
                 .flat_map(|s| s["material_colors"].as_array().into_iter().flatten())
-                .filter_map(|c| {
-                    Some((
-                        c["name"].as_str()?.to_string(),
-                        hex_rgb(c["value"].as_str()?)?,
-                    ))
+            {
+                let (Some(name), Some(rgb)) =
+                    (c["name"].as_str(), c["value"].as_str().and_then(hex_rgb))
+                else {
+                    continue;
+                };
+                match COLOR_PARAMS.iter().find(|(n, _)| *n == name) {
+                    Some((_, param)) => colors.push((param.to_string(), rgb)),
+                    None => params.push((name.to_string(), f32::from(rgb[0]))),
+                }
+            }
+            let textures = subs
+                .iter()
+                .flat_map(|s| s["textures"].as_array().into_iter().flatten())
+                .filter_map(|t| {
+                    // The file counts slots from 0, a material from 1.
+                    let slot = format!("TexSlot{}", t["index"].as_u64()? + 1);
+                    Some((slot, files.get(&t["guid"])?))
                 })
                 .collect();
             Some(PartLook {
-                item,
+                item: item.clone(),
                 material: material.to_string(),
+                material_file: files.get(&m["guid"]),
+                submaterials: submaterials.to_vec(),
+                textures,
+                shapes: if port == "head_itemport" {
+                    std::mem::take(&mut face)
+                } else {
+                    Vec::new()
+                },
                 params,
                 colors,
             })
         })
         .collect();
-    Ok(CharacterLook { parts })
+    Ok(CharacterLook {
+        parts: with_scalp(parts, &items),
+    })
+}
+
+/// The customizer dyes the scalp along with the hair (its
+/// `linkedMaterials`), so what the file leaves out there is the hair's.
+fn with_scalp(mut parts: Vec<PartLook>, items: &[(String, String)]) -> Vec<PartLook> {
+    let item = |port: &str| items.iter().find(|(p, _)| p == port).map(|(_, i)| i);
+    let (Some(hair), Some(scalp)) = (item("hair_itemport"), item("universal_scalp_itemport"))
+    else {
+        return parts;
+    };
+    let Some(mut look) = parts.iter().find(|p| p.item == *hair).cloned() else {
+        return parts;
+    };
+    look.item = scalp.clone();
+    look.submaterials = SCALP_SUBMATERIALS.to_vec();
+    // Of a value named twice the first counts: the scalp's own.
+    if let Some(i) = parts.iter().position(|p| p.item == *scalp) {
+        let mut own = parts.remove(i);
+        own.params.append(&mut look.params);
+        own.colors.append(&mut look.colors);
+        look = own;
+    }
+    parts.push(look);
+    parts
 }
 
 /// `(port name, item GUID)` for every node of the port tree.

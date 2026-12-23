@@ -62,6 +62,12 @@ Nothing here may ship game data: every asset is read from the local install at r
   Probe:
   `cargo run -p lab-catalog --release --example ship_load_cost -- --all`. A Tauri bump can move
   `webview2-com`; the plugin's own dependency must match it.
+- **Saved characters** (`PartLook`, `looks` of `Cell.show`): the lab reads the `.chf` and the
+  face's `.dna` (`lab-catalog/src/{look,face}.rs`, StarBreaker's crates) into values under the
+  shaders' own names and an offset per vertex; `face.ts` makes hair and brows follow the head.
+  Values go only to the submaterials the game's customizer edits (`PartLook.submaterials`). Skin
+  scatter (`SKIN_LIGHT_GLSL`), the eyelids' shade and hair's self-shadow are fits, checked against
+  screenshots; the rest is the game's.
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure

@@ -29,7 +29,7 @@
 //                  transparent layer whose opacity grows as the tint darkens;
 //                  it casts no shadow. Thin film, dirt and glare not modelled.
 //   HairPBR        Hair, brows, lashes, scalp caps (rules from the game's
-//                  hair G-buffer shader): TexSlot1 opacity, alpha-tested.
+//                  hair shader): TexSlot1 opacity, to the 2/3.
 //                  Colour from melanin: m = BaseMelanin + noise^2 x
 //                  BaseMelaninVariation, M = -ln(1 - m^2), absorption
 //                  M(1-r)(0.5028, 0.8364, 1.644) + M r (0.3391, 0.9464, 3.4825)
@@ -39,8 +39,32 @@
 //                  noise, fading in along the strand (vertex colour R) past
 //                  DyeShift over DyeFadeout. Roughness 0.15 + 0.85 (1 -
 //                  Smoothness). Opacity (red) grows by mip x 0.125 x
-//                  OpacityMipScale. The engine's noise texture is a procedural
-//                  stand-in; the anisotropic hair lighting is not modelled.
+//                  OpacityMipScale. With CARD_ID_MAP the noise is TexSlot4,
+//                  one value per strand, and the melanin varies around it:
+//                  (id - 0.5) x BaseMelaninVariation x 0.5; else the engine's
+//                  noise texture, a procedural stand-in here.
+//                  - HAIR_COAT (stubble, the skin under brows) has no strands
+//                    and blends: opacity ^ (0.8 / OpacityMapGamma), dyed at
+//                    the fixed length 0.015.
+//                  - HAIR_CAP (the scalp's shade under the hair) blends too:
+//                    TexSlot1 colour and alpha x BaseTintColor, no shine.
+//                  Light: `HAIR_LIGHT_GLSL`, the game's own, with the mesh's
+//                  baked occlusion (vertex colour G, B).
+//   HumanSkin_V2   Rules from the game's shader source, by way of
+//                  StarBreaker (preview_skin.rs): `SKIN_GLSL`. TexSlot1 is
+//                  moved from SourceAverageColor to FinalSkinTone where
+//                  TexSlot7 says so, then freckles and sun spots (TexSlot5
+//                  mask, 10 id), the tattoo (9) and three makeup layers (13 to
+//                  15). Specular x TexSlot4, gloss Shininess / 255 x TexSlot2
+//                  x 0.8. A makeup's own shine is inferred. Light that
+//                  scatters in the skin is a fit (SKIN_LIGHT_GLSL); wrinkles,
+//                  sweat and the pore detail are not modelled.
+//   Eye            The eyeball: IrisColor over TexSlot1, whose alpha is the
+//                  iris. EYE_SPECULAR_OVERLAY is a wet film that only adds
+//                  its highlight. EYE_AO_OVERLAY is the lids' shade: the game
+//                  skips it for its screen-space occlusion, which this
+//                  renderer has not, so here it is drawn. The cornea's
+//                  refraction is not modelled.
 //   Organic        Rocks and crystals: TexSlot10 albedo (else TexSlot3 diffuse),
 //                  TexSlot2 ddna; TransmittanceColor glows through when
 //                  TRANSMITTANCE_LIGHTING is on (a stand-in for the game's
@@ -131,6 +155,28 @@ import type { Library } from './library';
 import type { Palette } from './cell';
 
 const NO_DRAW = new Set(['NoDraw']);
+
+/** A submaterial's named values, a saved character's in place of its own. */
+function valuesOf(s: SubMaterialInfo, look?: PartLook) {
+	const own = (k: string) => s.params.find(([key]) => key === k)?.[1];
+	return {
+		num(k: string, fallback: number): number {
+			const v = look?.params.find(([key]) => key === k)?.[1] ?? Number(own(k) ?? fallback);
+			return Number.isFinite(v) ? v : fallback;
+		},
+		/** `null` when neither names the colour. */
+		rgb(k: string): THREE.Color | null {
+			const saved = look?.colors.find(([key]) => key === k)?.[1];
+			if (saved) return srgb(saved);
+			const v = (own(k) ?? '').split(',').map(Number);
+			return v.length >= 3 && v.every(Number.isFinite) ? color([v[0], v[1], v[2]]) : null;
+		},
+		file(name: string): string | undefined {
+			const file = look?.textures.find(([key]) => key === name)?.[1] ?? slot(s, name)?.file;
+			return file?.startsWith('$') ? undefined : file;
+		}
+	};
+}
 
 function slot(s: SubMaterialInfo, name: string) {
 	return s.textures.find((t) => t.slot === name);
@@ -258,14 +304,26 @@ function isDrawn(s: SubMaterialInfo): boolean {
 export async function buildMaterial(lib: Library, s: SubMaterialInfo, palette?: Palette, look?: PartLook): Promise<THREE.Material | null> {
 	if (!isDrawn(s)) return null;
 	const m = await familyMaterial(lib, s, palette, look);
-	return m && readSurroundings(m);
+	if (!m) return null;
+	const soft = softEdges.get(m);
+	if (soft) readSurroundings(soft);
+	return readSurroundings(m);
 }
+
+/**
+ * What a surface is drawn with a second time, after everything solid: the
+ * edges of hair strands are finer than a pixel, so their solid middle is drawn
+ * first and the rest blends over it.
+ */
+export const softEdges = new WeakMap<THREE.Material, THREE.Material>();
 
 async function familyMaterial(lib: Library, s: SubMaterialInfo, palette?: Palette, look?: PartLook): Promise<THREE.Material | null> {
 	if (s.shader.startsWith('LayerBlend')) return layerBlend(lib, s, palette);
 	if (s.shader === 'GlassPBR') return glass(lib, s);
 	if (s.shader === 'Organic') return organic(lib, s);
-	if (s.shader === 'HairPBR') return hair(lib, s, look);
+	if (s.shader === 'HairPBR') return s.features.includes('HAIR_CAP') ? hairCap(lib, s, look) : hair(lib, s, look);
+	if (s.shader === 'HumanSkin_V2') return skin(lib, s, look);
+	if (s.shader === 'Eye') return eye(lib, s, look);
 	if (s.shader === 'MeshDecal') return meshDecal(lib, s, palette);
 	if (s.shader === 'HardSurface' && s.layers.length) return hardSurface(lib, s, palette);
 	return illum(lib, s);
@@ -906,96 +964,195 @@ async function glass(lib: Library, s: SubMaterialInfo): Promise<THREE.Material> 
 	return m;
 }
 
+/** The scalp's shade under the hair: a soft layer without shine. */
+async function hairCap(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<THREE.Material | null> {
+	const v = valuesOf(s, look);
+	const file = v.file('TexSlot1');
+	const map = file ? await lib.texture(file, 'color') : null;
+	if (!map) return null;
+	const m = new THREE.MeshLambertMaterial({ map, color: color(s.diffuse).multiply(v.rgb('BaseTintColor') ?? new THREE.Color(1, 1, 1)) });
+	overlay(m);
+	m.userData.onSkin = true;
+	m.userData.noShadow = true;
+	return m;
+}
+
+/** Which way the strands run here: along v of the cards. */
+const HAIR_ALONG_GLSL = `{
+	vec3 across = dFdy( vViewPosition ) * dFdx( vHairUv.x ) - dFdx( vViewPosition ) * dFdy( vHairUv.x );
+	float size = length( across );
+	hairAlong = size > 1e-12 ? across / size : normalize( cross( normal, vec3( 1.0, 0.0, 0.0 ) ) );
+}`;
+
 /**
- * `look`: a saved character's dye for this item. Its numbers replace the
- * material's same-named ones; `HairDyeColor1` is the dye colour and
- * `HairDyeColor2` the base tint (inferred: a bleached character's
- * BaseMelanin 0 leaves white x colour 2, and brows with #110500 there read
- * dark).
+ * Light on hair, the game's own (`HairShading`, HairPBR): strands are lit by
+ * their direction, not by the face of the card they are painted on. Light
+ * passes from strand to strand and takes their colour each time, so hair is
+ * deeper in colour where the mesh's baked occlusion says it lies inside. Then
+ * three highlights: off the surface, through the strand, and back from inside.
+ *
+ * A stand-in: hair casts no shadow here, so how much of it lies before the
+ * light is told from the model's normals, which follow the hairdo as a whole.
+ */
+const HAIR_LIGHT_GLSL = `
+vec3 hairAlong;
+bool hairShadowed = false;
+float hairFresnel( float c ) {
+	return 0.045 + 0.955 * pow( clamp( 1.0 - c, 0.0, 1.0 ), 5.0 );
+}
+float hairLobe( float width, float x, float extra ) {
+	return PI * exp( extra - 0.5 * x * x / ( width * width ) ) / ( 2.5066283 * width );
+}
+vec3 hairShading( vec3 colour, vec3 L, vec3 V, bool casting, float shadow, float rough ) {
+	const float shift = 0.0436332;
+	vec3 T = hairAlong;
+	float sinL = clamp( dot( T, L ), -1.0, 1.0 );
+	float sinV = clamp( dot( T, V ), -1.0, 1.0 );
+	vec3 N = normalize( V - T * sinV + 1e-5 );
+	float scale = clamp( 0.5 / max( max( colour.r, colour.g ), colour.b ), 0.0, 1.0 );
+	vec3 deep = colour * scale;
+	float darkest = log2( max( max( deep.r, deep.g ), deep.b ) );
+	float bounces = max( pow( 1.0 - shadow, 4.0 ) * log2( 0.003 ) / darkest, ( 1.0 - hairOcclusion ) * ( 1.0 - 0.5 * sinL * sinL ) * log2( 0.1 ) / darkest );
+	vec3 scattered = pow( deep, vec3( bounces ) ) / scale;
+	float wrapped = clamp( ( dot( N, L ) + 1.0 ) * 0.25, 0.0, 1.0 );
+	float kajiya = ( 1.0 - abs( sinL ) ) * ( 1.0 - abs( sinL ) );
+	vec3 light = mix( wrapped, kajiya, casting ? 0.8 : 0.1 ) * colour * 0.5 * scattered;
+	float cosV = max( sqrt( 1.0 - sinV * sinV ), 0.05 );
+	vec3 Lp = L - sinL * T;
+	vec3 Vp = V - sinV * T;
+	float cosPhi = dot( Lp, Vp ) * inversesqrt( dot( Lp, Lp ) * dot( Vp, Vp ) + 1e-5 );
+	float cosHalf = sqrt( clamp( 0.5 + 0.5 * cosPhi, 0.0, 1.0 ) );
+	float f = hairFresnel( cosV );
+	float width = rough * rough;
+	float along = sinL + sinV;
+	// The first is kept from getting finer than a pixel, where it sparkles,
+	// and limited: the game smooths such dots over time.
+	const vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+	light += min( hairLobe( max( width * cosHalf, 0.08 ), along - 2.0 * shift, 0.0 ) * cosHalf * ( 0.2 + hairGlint ) * hairFresnel( sqrt( clamp( 0.5 + 0.5 * dot( V, L ), 0.0, 1.0 ) ) ) * mix( 1.0, 0.1, clamp( -dot( V, L ), 0.0, 1.0 ) ) * hairReflectance * sqrt( scattered ), vec3( 0.25 ) );
+	light += hairLobe( width * 0.5, along + shift, -3.65 * cosPhi - 3.98 ) * pow( colour, vec3( 0.5 / cosV ) ) * ( 1.0 - f ) * ( 1.0 - f ) * 0.1 * dot( scattered, luma );
+	light += hairLobe( width * 2.0, along + 4.0 * shift, 17.0 * cosHalf - 16.78 ) * ( 0.8 + 4.0 * hairGlint ) * pow( colour, vec3( 1.0 / cosV ) ) * ( 1.0 - f ) * ( 1.0 - f ) * f * scattered;
+	if ( ! casting ) light *= 0.2 + 0.8 * clamp( dot( N, L ), 0.0, 1.0 );
+	return light;
+}
+void RE_Direct_Hair( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	float shadow = mix( 0.5, 1.0, smoothstep( -0.6, 0.9, dot( normalize( vNormal ), directLight.direction ) ) );
+	reflectedLight.directDiffuse += RECIPROCAL_PI * directLight.color * hairShading( material.diffuseColor, directLight.direction, geometryViewDir, hairShadowed, shadow, hairRough );
+}
+void hairSurroundings( vec3 irradiance, vec3 V, vec3 colour, inout ReflectedLight reflectedLight ) {
+	vec3 N = normalize( V - hairAlong * dot( hairAlong, V ) + 1e-5 );
+	reflectedLight.indirectDiffuse += RECIPROCAL_PI * irradiance * hairShading( colour, N, V, false, 1.0, hairRough + 0.15 );
+}
+void RE_IndirectDiffuse_Hair( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	hairSurroundings( irradiance, geometryViewDir, material.diffuseColor, reflectedLight );
+}
+void RE_IndirectSpecular_Hair( const in vec3 radiance, const in vec3 irradiance, const in vec3 clearcoatRadiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	hairSurroundings( irradiance, geometryViewDir, material.diffuseColor, reflectedLight );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Hair
+#undef RE_IndirectDiffuse
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Hair
+#undef RE_IndirectSpecular
+#define RE_IndirectSpecular RE_IndirectSpecular_Hair`;
+const SPOT_LINE = 'spotLight = spotLights[ i ];';
+
+/**
+ * `look`: a saved character's dye for this item.
  */
 async function hair(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<THREE.Material> {
-	const lookNum = (k: string) => look?.params.find(([key]) => key === k)?.[1];
-	const lookRgb = (k: string) => look?.colors.find(([key]) => key === k)?.[1];
-	const num = (k: string, fallback: number) => {
-		const v = lookNum(k) ?? Number(s.params.find(([key]) => key === k)?.[1]);
-		return Number.isFinite(v) ? v : fallback;
-	};
-	const LOOK_COLORS: Record<string, string> = { DyeColor: 'HairDyeColor1', BaseTintColor: 'HairDyeColor2' };
-	const rgb = (k: string, fallback: [number, number, number]) => {
-		const fromLook = LOOK_COLORS[k] ? lookRgb(LOOK_COLORS[k]) : undefined;
-		if (fromLook) return srgb(fromLook);
-		const v = (s.params.find(([key]) => key === k)?.[1] ?? '').split(',').map(Number);
-		return v.length === 3 && v.every(Number.isFinite) ? color(v as [number, number, number]) : color(fallback);
-	};
+	const v = valuesOf(s, look);
+	const { num } = v;
+	const white = new THREE.Color(1, 1, 1);
+	const coat = s.features.includes('HAIR_COAT');
+	const idFile = s.features.includes('CARD_ID_MAP') ? v.file('TexSlot4') : undefined;
+	const idMap = idFile ? await lib.texture(idFile, 'color') : null;
 	// A cap without melanin params (a scalp under the hair) keeps its Diffuse.
 	const hasMelanin = s.params.some(([k]) => k === 'BaseMelanin');
-	const m = new THREE.MeshPhysicalMaterial({
-		color: 0xffffff,
-		metalness: 0,
-		roughness: 1,
-		side: THREE.DoubleSide,
-		// The game dithers the test and accumulates frames, which reads
-		// fuller than a hard 0.5 cut.
-		alphaTest: 0.3,
-		alphaToCoverage: true
-	});
 	const opacity = slot(s, 'TexSlot1');
-	if (opacity) m.alphaMap = await lib.texture(opacity.file, 'color');
-	m.userData.noShadow = true;
-	// WebGL keeps the last default set, and a decal's is white.
-	Object.assign(m, { defaultAttributeValues: { scColor: [0, 0, 0, 1] } });
+	const alphaMap = opacity ? await lib.texture(opacity.file, 'color') : null;
 	const uniforms = {
 		uMelanin: { value: num('BaseMelanin', 0.5) },
 		uRedness: { value: num('BaseMelaninRedness', 0) },
 		uMelaninVar: { value: num('BaseMelaninVariation', 0) },
-		uTint: { value: rgb('BaseTintColor', [1, 1, 1]) },
-		uDyeColor: { value: rgb('DyeColor', [1, 1, 1]) },
+		uTint: { value: v.rgb('BaseTintColor') ?? white },
+		uDyeColor: { value: v.rgb('DyeColor') ?? white },
 		uDyeAmount: { value: num('DyeAmount', 0) },
 		uDyeFadeout: { value: num('DyeFadeout', 0) },
 		uDyeShift: { value: num('DyeShift', 0) },
 		uDyeVar: { value: num('DyePigmentVariation', 0) },
 		uSmooth: { value: num('Smoothness', 0.5) },
+		uAmbientOcclusion: { value: num('AmbientOcclusion', 2) },
+		uSpecularVariation: { value: num('SpecularVariation', 0.25) },
+		uRootOcclusion: { value: num('SpecularRootOcclusion', 0) },
 		uDiffuse: { value: color(s.diffuse) },
 		uMelaninColor: { value: hasMelanin ? 1 : 0 },
-		uOpacityMipScale: { value: num('OpacityMipScale', 1) }
+		uOpacityMipScale: { value: num('OpacityMipScale', 1) },
+		uHairId: { value: idMap },
+		uCoatGamma: { value: 0.8 / Math.max(num('OpacityMapGamma', 1), 1e-3) }
 	};
-	m.userData.hairUniforms = uniforms;
-	m.onBeforeCompile = (shader) => {
+	const defines = [coat ? '#define SC_COAT' : '', idMap ? '#define SC_HAIR_ID' : ''].filter(Boolean).join('\n');
+	const compile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
 		Object.assign(shader.uniforms, uniforms);
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\nvarying float vStrand;\nvarying vec2 vHairUv;')
-			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvStrand = scColor.r;\nvHairUv = uv;');
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\n// How far along the strand, and twice how open it lies.\nvarying vec3 vStrand;\nvarying vec2 vHairUv;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvStrand = scColor.rgb;\nvHairUv = uv;');
 		shader.fragmentShader = shader.fragmentShader
 			.replace(
 				'#include <common>',
 				`#include <common>
+${defines}
+#ifdef SC_HAIR_ID
+uniform sampler2D uHairId;
+#endif
+uniform float uCoatGamma;
 uniform float uMelanin, uRedness, uMelaninVar, uDyeAmount, uDyeFadeout, uDyeShift, uDyeVar, uSmooth, uMelaninColor, uOpacityMipScale;
 uniform vec3 uTint, uDyeColor, uDiffuse;
-varying float vStrand;
+uniform float uAmbientOcclusion, uSpecularVariation, uRootOcclusion;
+varying vec3 vStrand;
 varying vec2 vHairUv;
 float hairHash( float i ) { return fract( sin( i * 12.9898 ) * 43758.5453 ); }
 float hairNoise( float x ) {
 	float i = floor( x );
 	return mix( hairHash( i ), hairHash( i + 1.0 ), smoothstep( 0.0, 1.0, fract( x ) ) );
 }
-float hairVar;`
+float hairVar;
+float hairOcclusion = 1.0, hairReflectance = 1.0, hairGlint = 0.05, hairRough = 0.5;`
 			)
 			.replace(
 				'#include <color_fragment>',
 				`#include <color_fragment>
+#if defined( SC_HAIR_ID )
+hairVar = texture2D( uHairId, vHairUv ).r;
+#elif defined( SC_COAT )
+hairVar = 0.0;
+#else
 hairVar = clamp( hairNoise( vHairUv.x * 50.0 ) * 1.8 - 0.4, 0.0, 1.0 );
+#endif
 vec3 hairCol = uDiffuse;
 if ( uMelaninColor > 0.5 ) {
+#ifdef SC_HAIR_ID
+	float mel = clamp( uMelanin + ( hairVar - 0.5 ) * uMelaninVar * 0.5, 0.0, 1.0 );
+#else
 	float mel = clamp( uMelanin + hairVar * hairVar * uMelaninVar, 0.0, 1.0 );
+#endif
 	float M = -log( max( 1.0 - mel * mel, 1e-4 ) );
 	vec3 absorb = vec3( 0.5028, 0.8364, 1.644 ) * ( M * ( 1.0 - uRedness ) ) + vec3( 0.339056, 0.946381, 3.482497 ) * ( M * uRedness );
 	hairCol = exp( -sqrt( absorb ) * 5.8884144 ) * uTint;
 	if ( uDyeAmount > 0.0 ) {
 		vec3 dye = clamp( sqrt( uDyeColor ) + ( 0.5 - hairVar ) * 0.75 * uDyeVar, 0.0, 1.0 );
 		float a = uDyeAmount;
+#if defined( SC_HAIR_ID ) || defined( SC_COAT )
+		float speck = hairVar;
+#else
 		float speck = clamp( hairNoise( vHairUv.y * 120.0 + vHairUv.x * 37.0 ) * 1.8 - 0.4, 0.0, 1.0 );
+#endif
+#ifdef SC_COAT
+		float strand = 0.015;
+#else
+		float strand = max( vStrand.x, 0.001 );
+#endif
 		float cover = mix( sqrt( clamp( ( a - speck ) * 2.0, 0.0, 1.0 ) ), 1.0, a * a );
-		float along = smoothstep( 0.0, max( uDyeFadeout, 0.001 ), clamp( max( vStrand, 0.001 ) - uDyeShift, 0.0, 1.0 ) );
+		float along = smoothstep( 0.0, max( uDyeFadeout, 0.001 ), clamp( strand - uDyeShift, 0.0, 1.0 ) );
 		hairCol = mix( hairCol, mix( hairCol, dye * dye, cover ), along );
 	}
 	hairCol = clamp( hairCol * uDiffuse, 1e-4, 0.99 );
@@ -1005,21 +1162,398 @@ diffuseColor.rgb = hairCol;`
 			.replace(
 				'#include <alphamap_fragment>',
 				// Opacity is the map's red channel (BC5), thickened in smaller
-				// mips so strands stay solid at a distance.
+				// mips so strands stay solid at a distance. The game draws a
+				// strand's pixel where noise^1.5 is below its opacity, so on
+				// average opacity^(2/3) of them; strands facing the camera
+				// read a sharper mip.
 				`vec2 opacPx = vAlphaMapUv * vec2( textureSize( alphaMap, 0 ) );
 vec2 opacDx = dFdx( opacPx );
 vec2 opacDy = dFdy( opacPx );
-float opacLod = max( 0.0, 0.5 * log2( max( dot( opacDx, opacDx ), dot( opacDy, opacDy ) ) ) );
-diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).r * ( 1.0 + opacLod * 0.125 * uOpacityMipScale );`
+float opacLod = 0.5 * log2( max( max( dot( opacDx, opacDx ), dot( opacDy, opacDy ) ), 1e-8 ) );
+#ifdef SC_COAT
+diffuseColor.a *= pow( texture2D( alphaMap, vAlphaMapUv ).r, uCoatGamma ) * ( 1.0 + max( opacLod, 0.0 ) * 0.125 );
+#else
+float facing = dot( normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), normalize( vViewPosition ) );
+facing *= facing;
+float opacBias = -1.5 * facing;
+float strandOpacity = texture2D( alphaMap, vAlphaMapUv, opacBias ).r;
+strandOpacity *= mix( 1.0 + max( opacLod + opacBias, 0.0 ) * 0.125 * uOpacityMipScale, 1.0, facing );
+diffuseColor.a *= pow( clamp( strandOpacity, 0.0, 1.0 ), 2.0 / 3.0 );
+#endif`
 			)
 			.replace(
 				'#include <roughnessmap_fragment>',
-				`float hairRough = 0.15 + ( 1.0 - uSmooth ) * 0.85;
-float roughnessFactor = mix( hairRough, max( hairRough + 0.05, 0.15 ), smoothstep( 0.7, 0.8, hairVar ) );`
+				`hairRough = 0.15 + ( 1.0 - uSmooth ) * 0.85;
+hairRough = mix( hairRough, max( hairRough - 0.1, 0.15 ), smoothstep( 0.7, 0.8, hairVar ) );
+hairReflectance = clamp( uSmooth * 10.0, 0.0, 1.0 );
+float hairSpread = hairVar + 1.0 - sqrt( uSpecularVariation ) * 0.7;
+hairReflectance *= clamp( hairSpread * hairSpread, 0.0, 1.0 );
+#ifndef SC_COAT
+float fromRoot = clamp( vStrand.x / 0.08, 0.0, 1.0 );
+hairReflectance *= mix( 1.0 - 0.66 * uRootOcclusion, 1.0, fromRoot * fromRoot );
+// The game lets single strands glint and smooths them over time; their mean.
+hairGlint = 0.094;
+hairOcclusion = pow( max( 1e-5, max( vStrand.y, vStrand.z ) ), ( 1.5 - dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.75 ) * uAmbientOcclusion );
+#endif
+float roughnessFactor = hairRough;`
 			)
+			.replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>${HAIR_LIGHT_GLSL}`)
+			.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${HAIR_ALONG_GLSL}`)
 			.replace(IBL_LINE, SPECULAR_ONLY_IBL);
+		// The game lights hair a little differently where a lamp casts shadows.
+		shader.fragmentShader = patchChunk(
+			shader.fragmentShader,
+			'lights_fragment_begin',
+			SPOT_LINE,
+			`${SPOT_LINE}\nhairShadowed = UNROLLED_LOOP_INDEX < NUM_SPOT_LIGHT_SHADOWS;`
+		);
 	};
-	m.customProgramCacheKey = () => 'hair';
+	const layer = (params: THREE.MeshPhysicalMaterialParameters) => {
+		const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 1, side: THREE.DoubleSide, alphaMap, ...params });
+		m.userData.noShadow = true;
+		// WebGL keeps the last default set, and a decal's is white.
+		Object.assign(m, { defaultAttributeValues: { scColor: [0, 1, 1, 1] } });
+		m.onBeforeCompile = compile;
+		m.customProgramCacheKey = () => `hair-${coat}-${!!idMap}`;
+		return m;
+	};
+	if (coat) {
+		const m = layer({});
+		overlay(m);
+		m.userData.onSkin = true;
+		return m;
+	}
+	const solid = layer({ alphaTest: 0.6, alphaToCoverage: true });
+	softEdges.set(solid, layer({ alphaTest: 0.02, transparent: true, depthWrite: false }));
+	return solid;
+}
+
+/** Where a tattoo or makeup picture lies on the skin: a grid of 8 x 8 tiles. */
+const tilesOf = (v: ReturnType<typeof valuesOf>, prefix: string) =>
+	new THREE.Vector4(v.num(`${prefix}NumTilesU`, 8), v.num(`${prefix}NumTilesV`, 8), v.num(`${prefix}OffsetU`, 0), v.num(`${prefix}OffsetV`, 0));
+
+/**
+ * Light that enters skin comes out a little further on, red the furthest: it
+ * reaches past the edge of the lit side. A fit to the look in the game, which
+ * blurs the light on the screen instead. The fine normal map shapes the shine
+ * more than the scattered light.
+ */
+const SKIN_LIGHT_GLSL = `
+void RE_Direct_Skin( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	vec3 L = directLight.direction;
+	float dotNL = clamp( dot( geometryNormal, L ), 0.0, 1.0 );
+	reflectedLight.directSpecular += dotNL * directLight.color * BRDF_GGX( L, geometryViewDir, geometryNormal, material );
+	const vec3 reach = vec3( 0.36, 0.22, 0.17 );
+	float smoothNL = dot( normalize( vNormal ), L );
+	vec3 bent = mix( vec3( dot( geometryNormal, L ) ), vec3( smoothNL ), vec3( 0.7, 0.45, 0.3 ) );
+	vec3 lit = clamp( ( bent + reach ) / ( 1.0 + reach ), 0.0, 1.0 );
+	// Skin facing the light keeps its own colour.
+	reflectedLight.directDiffuse += pow( lit, 1.0 + reach ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Skin`;
+
+/** How far off the skin its shadows are looked up, in cell units (a figure is about 1 tall). */
+const SKIN_SHADOW_LIFT = '0.006';
+
+/** The skin's colour, step by step as the game's shader builds it. */
+const SKIN_GLSL = `
+float skinLum( vec3 c ) {
+	return dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+}
+vec3 skinTone( vec3 albedo, vec2 mask ) {
+	vec3 d = abs( albedo - uToneSource );
+	float shift = skinLum( uTone ) - skinLum( uToneSource );
+	float detail = mix( uToneDetail, min( uToneDetail, 1.0 ), clamp( max( max( d.r, d.g ), d.b ) * 4.0, 0.0, 1.0 ) );
+	detail *= shift < 0.0 ? 1.0 + clamp( -2.0 * shift, 0.0, 1.0 ) : 1.0 / ( 1.0 + clamp( shift, 0.0, 1.0 ) );
+	detail *= mask.y;
+	vec3 details = albedo / max( uToneSource, 1e-6 );
+	details.gb = mix( details.gb, vec2( dot( details.gb, vec2( 0.7, 0.3 ) ) ), clamp( 4.0 * abs( uToneSource.g - uTone.g ), 0.0, 1.0 ) );
+	vec3 toned = clamp( pow( max( details, 1e-6 ), vec3( detail ) ) * uTone, 0.0, 1.0 );
+	return mix( albedo, toned, mask.x );
+}
+vec2 skinTile( vec2 uv, vec4 tiles, float mirror ) {
+	vec2 t = uv - 0.0625 * ( 8.0 - tiles.xy + mod( tiles.xy, 2.0 ) * vec2( 1.0, -1.0 ) );
+	t += 0.125 * tiles.zw * vec2( -1.0, 1.0 );
+	t /= 0.125 * tiles.xy;
+	if ( mirror > 0.5 ) {
+		float u = mirror == 2.0 ? t.x : 1.0 - t.x;
+		t.x = mirror == 1.0 ? abs( u * 2.0 - 1.0 ) : u * 2.0 - 1.0;
+	}
+	return t;
+}
+bool inTile( vec2 t ) {
+	return t.x >= 0.0 && t.x < 1.0 && t.y >= 0.0 && t.y < 1.0;
+}
+#ifdef SC_BLEMISH
+vec3 blemish( vec3 albedo, vec2 look, float mask, float id, float dark ) {
+	float melanin = min( dark + ( 1.0 - id ) * 0.2, 1.0 );
+	vec3 spot = mix( vec3( 0.53948, 0.158961, 0.068478 ), vec3( 0.004391, 0.003035, 0.001821 ), melanin );
+	return mix( albedo, spot, look.x >= id ? mask * look.y : 0.0 );
+}
+#endif
+#ifdef SC_TATTOO
+vec3 tattooInk( vec2 uv ) {
+	vec2 t = skinTile( uv, uTattooTiles, uTattoo.z );
+	// Read before the branch: derivatives need every pixel.
+	vec4 tex = texture2D( uTattooMap, t );
+	if ( ! inTile( t ) ) return vec3( 1.0 );
+	float angle = uTattoo.x * 6.2831853;
+	float s = sin( angle ) * 0.57735, c = cos( angle ), third = ( 1.0 - c ) / 3.0;
+	vec3 r = sqrt( tex.rgb );
+	vec3 turned = clamp( vec3(
+		dot( vec3( c + third, third - s, third + s ), r ),
+		dot( vec3( third + s, c + third, third - s ), r ),
+		dot( vec3( third - s, third + s, c + third ), r ) ), 0.0, 1.0 );
+	vec3 ink = mix( tex.rgb, turned * turned, tex.a );
+	ink.rg = clamp( ink.rg + 0.1 * uTattoo.y, 0.0, 1.0 );
+	return mix( vec3( 1.0 ), ink, clamp( 1.0 - uTattoo.y * 0.3, 0.0, 1.0 ) );
+}
+#endif
+#ifdef SC_MAKEUP
+struct SkinValues {
+	vec3 color;
+	vec3 f0;
+	float gloss;
+};
+void makeup( inout SkinValues v, vec4 texel, vec2 t, float cavity, vec4 opacity, vec3 colors[ 3 ], vec3 smoothness, vec3 metal ) {
+	if ( ! inTile( t ) ) return;
+	vec3 a = texel.rgb * opacity.rgb;
+	a.g *= 1.0 - a.r;
+	a.b *= 1.0 - a.r - a.g;
+	a *= mix( 1.0, cavity, opacity.w );
+	float sum = a.r + a.g + a.b;
+	v.color *= 1.0 - sum;
+	v.f0 *= 1.0 - sum;
+	v.gloss = v.gloss * ( 1.0 - sum ) + dot( smoothness, a );
+	for ( int i = 0; i < 3; i ++ ) {
+		vec3 c = colors[ i ];
+		c *= clamp( 0.45 / max( dot( c, vec3( 0.1, 0.7, 0.2 ) ), 0.01 ), 0.0, 1.0 );
+		v.color += c * ( 1.0 - metal[ i ] ) * a[ i ];
+		v.f0 += mix( vec3( 0.04 ), c, metal[ i ] ) * a[ i ];
+	}
+}
+#endif`;
+
+/**
+ * Skin. `look`: a saved character's tone, blemishes, tattoo and makeup. The
+ * game turns those on for the characters its customizer edits, whatever the
+ * material's own features say.
+ */
+async function skin(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<THREE.Material> {
+	const v = valuesOf(s, look);
+	const has = (feature: string) => s.features.includes(feature);
+	const read = async (name: string, kind: 'color' | 'normal' | 'gloss' = 'color') => {
+		const file = v.file(name);
+		return file ? lib.texture(file, kind) : null;
+	};
+	const tone = v.rgb('FinalSkinTone');
+	const source = v.rgb('SourceAverageColor');
+	const toned = !!tone && !!source && (!!look || has('TONE_ADJUSTMENT'));
+	const custom = !!look || has('CUSTOMISATION_ADVANCED');
+	const freckled = custom && v.num('FrecklesOpacity', 0) + v.num('SunSpotsOpacity', 0) > 0;
+	const opacityOf = (n: number) =>
+		new THREE.Vector4(
+			v.num(`Makeup${n}OpacityR`, 1),
+			v.num(`Makeup${n}OpacityG`, 1),
+			v.num(`Makeup${n}OpacityB`, 1),
+			v.num(`Makeup${n}CavityWeight`, 0)
+		);
+	const painted = [1, 2, 3].filter((n) => {
+		const o = opacityOf(n);
+		return custom && Math.max(o.x, o.y, o.z) > 0;
+	});
+	const normalFile = v.file('TexSlot2');
+	const bumpy = !!normalFile && isNormal(normalFile);
+	const [map, normal, gloss, spec, toneMask, blemishMask, blemishId, tattoo, ...masks] = await Promise.all([
+		read('TexSlot1'),
+		bumpy ? read('TexSlot2', 'normal') : null,
+		bumpy && hasGloss(normalFile) ? read('TexSlot2', 'gloss') : null,
+		has('SPECULAR_MAP') || custom ? read('TexSlot4') : null,
+		toned ? read('TexSlot7') : null,
+		freckled ? read('TexSlot5') : null,
+		freckled ? read('TexSlot10') : null,
+		custom ? read('TexSlot9') : null,
+		...painted.map((n) => read(`TexSlot${12 + n}`))
+	]);
+	const layers = painted.map((n, i) => ({ n, mask: masks[i] })).filter((l) => l.mask);
+
+	const m = new THREE.MeshPhysicalMaterial({ color: color(s.diffuse), metalness: 0, roughness: 1 });
+	m.map = map ?? WHITE;
+	m.normalMap = normal;
+	const defines = [
+		toned ? 'SC_TONE' : '',
+		toneMask ? 'SC_TONE_MASK' : '',
+		gloss ? 'SC_GLOSS' : '',
+		spec ? 'SC_SPEC' : '',
+		blemishMask && blemishId ? 'SC_BLEMISH' : '',
+		tattoo ? 'SC_TATTOO' : '',
+		layers.length ? 'SC_MAKEUP' : ''
+	].filter(Boolean);
+	const uniforms: Record<string, THREE.IUniform> = {
+		uTone: { value: tone ?? new THREE.Color(1, 1, 1) },
+		uToneSource: { value: source ?? new THREE.Color(1, 1, 1) },
+		uToneDetail: { value: v.num('SourceDetail', 1) },
+		uToneMask: { value: toneMask },
+		uSkinF0: { value: color(s.specular) },
+		uSkinGloss: { value: (s.shininess / 255) * 0.8 },
+		uGlossMap: { value: gloss },
+		uSpecMap: { value: spec },
+		uBlemishMask: { value: blemishMask },
+		uBlemishId: { value: blemishId },
+		// Amount and opacity of freckles, then of sun spots.
+		uFreckles: { value: new THREE.Vector2(v.num('FrecklesAmount', 0), v.num('FrecklesOpacity', 0)) },
+		uSunSpots: { value: new THREE.Vector2(v.num('SunSpotsAmount', 0), v.num('SunSpotsOpacity', 0)) },
+		uTattooMap: { value: tattoo },
+		uTattooTiles: { value: tilesOf(v, 'Tattoo') },
+		// Hue rotation, age, mirror.
+		uTattoo: { value: new THREE.Vector3(v.num('TattooHueRotation', 0), v.num('TattooAge', 0), v.num('TattooMirror', 0)) }
+	};
+	const perColour = (n: number, name: string, fallback: number) =>
+		new THREE.Vector3(...(['R', 'G', 'B'].map((c) => v.num(`Makeup${n}${name}${c}`, fallback)) as [number, number, number]));
+	layers.forEach(({ n, mask }, i) => {
+		uniforms[`uMakeupMap${i}`] = { value: mask };
+		uniforms[`uMakeupTiles${i}`] = { value: tilesOf(v, `Makeup${n}`) };
+		uniforms[`uMakeupOpacity${i}`] = { value: opacityOf(n) };
+		uniforms[`uMakeupColour${i}`] = { value: ['R', 'G', 'B'].map((c) => v.rgb(`Makeup${n}Diffuse${c}`) ?? new THREE.Color(0.5, 0.5, 0.5)) };
+		uniforms[`uMakeupSmooth${i}`] = { value: perColour(n, 'Smoothness', 0.5) };
+		uniforms[`uMakeupMetal${i}`] = { value: perColour(n, 'Metalness', 0) };
+	});
+	m.customProgramCacheKey = () => `skin-${layers.length}-${defines.join('-')}`;
+	m.onBeforeCompile = (shader) => {
+		Object.assign(shader.uniforms, uniforms);
+		// Skin must not shadow itself where its light bleeds past the edge.
+		const bias = 'spotLightShadows[ i ].shadowNormalBias';
+		shader.vertexShader = patchChunk(shader.vertexShader, 'shadowmap_vertex', bias, `( ${bias} + ${SKIN_SHADOW_LIFT} )`);
+		shader.fragmentShader = withF0(
+			shader.fragmentShader
+				.replace(
+					'#include <common>',
+					`#include <common>
+${defines.map((d) => `#define ${d}\n`).join('')}uniform vec3 uTone, uToneSource, uSkinF0, uTattoo;
+uniform float uToneDetail, uSkinGloss;
+uniform vec2 uFreckles, uSunSpots;
+uniform vec4 uTattooTiles;
+uniform sampler2D uToneMask, uGlossMap, uSpecMap, uBlemishMask, uBlemishId, uTattooMap;
+${layers
+	.map(
+		(_, i) => `uniform sampler2D uMakeupMap${i};
+uniform vec4 uMakeupTiles${i}, uMakeupOpacity${i};
+uniform vec3 uMakeupColour${i}[ 3 ], uMakeupSmooth${i}, uMakeupMetal${i};`
+	)
+	.join('\n')}
+vec3 skinF0;
+float skinGloss;${SKIN_GLSL}`
+				)
+				.replace(
+					'#include <map_fragment>',
+					`#include <map_fragment>
+#ifdef SC_TONE
+vec2 toneMask = vec2( 1.0 );
+#ifdef SC_TONE_MASK
+toneMask = texture2D( uToneMask, vMapUv ).rg;
+#endif
+diffuseColor.rgb = skinTone( diffuseColor.rgb, toneMask );
+#endif
+#ifdef SC_BLEMISH
+vec2 spots = texture2D( uBlemishMask, vMapUv ).rg;
+vec2 spotIds = texture2D( uBlemishId, vMapUv ).rg;
+float dark = 1.0 - clamp( ( skinLum( diffuseColor.rgb ) - 0.004 ) / 0.396, 0.0, 1.0 );
+diffuseColor.rgb = blemish( diffuseColor.rgb, uFreckles, spots.r, spotIds.r, dark );
+diffuseColor.rgb = blemish( diffuseColor.rgb, uSunSpots, spots.g, spotIds.g, dark );
+#endif
+#ifdef SC_TATTOO
+diffuseColor.rgb *= tattooInk( vMapUv );
+#endif
+skinGloss = uSkinGloss;
+#ifdef SC_GLOSS
+skinGloss *= texture2D( uGlossMap, vMapUv ).g;
+#endif
+vec3 skinSpec = vec3( 1.0 );
+#ifdef SC_SPEC
+skinSpec = texture2D( uSpecMap, vMapUv ).rgb;
+#endif
+skinF0 = uSkinF0 * skinSpec;
+#ifdef SC_MAKEUP
+SkinValues made = SkinValues( diffuseColor.rgb, skinF0, skinGloss );
+float cavity = skinLum( skinSpec );
+vec2 paintUv;
+${layers
+	.map(
+		(_, i) => `paintUv = skinTile( vMapUv, uMakeupTiles${i}, 0.0 );
+makeup( made, texture2D( uMakeupMap${i}, paintUv ), paintUv, cavity, uMakeupOpacity${i}, uMakeupColour${i}, uMakeupSmooth${i}, uMakeupMetal${i} );`
+	)
+	.join('\n')}
+diffuseColor.rgb = made.color;
+skinF0 = made.f0;
+skinGloss = made.gloss;
+#endif`
+				)
+				.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 1.0 - clamp( skinGloss, 0.0, 1.0 );')
+				.replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>${SKIN_LIGHT_GLSL}`)
+				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
+			'skinF0'
+		);
+	};
+	return m;
+}
+
+/** An eyeball, or one of the thin sheets in front of it. */
+async function eye(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<THREE.Material> {
+	const v = valuesOf(s, look);
+	const normalFile = v.file('TexSlot2');
+	const normal = normalFile && isNormal(normalFile) ? await lib.texture(normalFile, 'normal') : null;
+	if (s.features.includes('EYE_SPECULAR_OVERLAY')) {
+		// Black adds nothing but the highlight.
+		const film = new THREE.MeshPhysicalMaterial({ color: 0, metalness: 0, roughness: 0.15, ior: 1.61 });
+		film.normalMap = normal;
+		film.onBeforeCompile = (shader) => {
+			shader.fragmentShader = shader.fragmentShader.replace(IBL_LINE, SPECULAR_ONLY_IBL);
+		};
+		overlay(film);
+		film.userData.onSkin = true;
+		film.blending = THREE.AdditiveBlending;
+		film.userData.noShadow = true;
+		return film;
+	}
+	const file = v.file('TexSlot1');
+	const map = file ? await lib.texture(file, 'color') : null;
+	if (s.features.includes('EYE_AO_OVERLAY')) {
+		const shade = new THREE.MeshBasicMaterial({ color: color(s.diffuse), map });
+		shade.userData.noShadow = true;
+		overlay(shade);
+		shade.userData.onSkin = true;
+		return shade;
+	}
+	const m = new THREE.MeshPhysicalMaterial({ color: color(s.diffuse), metalness: 0, roughness: 1 - v.num('CorneaSmoothness', s.shininess / 255) });
+	m.userData.noShadow = true;
+	m.map = map;
+	if (s.features.includes('EYE_CARUNCLE_BLEND_OVERLAY')) {
+		m.opacity = s.opacity;
+		overlay(m);
+		m.userData.onSkin = true;
+		return m;
+	}
+	const iris = v.rgb('IrisColor');
+	const f0 = color(s.specular);
+	m.normalMap = normal;
+	m.onBeforeCompile = (shader) => {
+		shader.uniforms.uIris = { value: iris ?? new THREE.Color(0.5, 0.5, 0.5) };
+		shader.uniforms.uEyeF0 = { value: f0 };
+		shader.fragmentShader = withF0(
+			shader.fragmentShader
+				.replace('#include <common>', '#include <common>\nuniform vec3 uIris, uEyeF0;')
+				.replace(
+					'#include <map_fragment>',
+					`#ifdef USE_MAP
+vec4 eyeTex = texture2D( map, vMapUv );
+diffuseColor.rgb *= mix( clamp( 2.0 * uIris * eyeTex.rgb, 0.0, 1.0 ), eyeTex.rgb, pow( 1.0 - eyeTex.a, 8.0 ) );
+#endif`
+				)
+				.replace(IBL_LINE, SPECULAR_ONLY_IBL),
+			'uEyeF0'
+		);
+	};
 	return m;
 }
 

@@ -207,11 +207,22 @@ pub async fn list_character_files() -> Result<Vec<lab_catalog::CharacterFile>, S
     blocking(|| lab_catalog::character_files().map_err(|e| e.to_string())).await
 }
 
-/// A saved character's colour overrides (hair and brow dye, eye and skin).
+/// What a saved character changes on its items: hair dye, eyes, skin, makeup
+/// and the shape of its face.
 #[tauri::command]
 #[specta::specta]
-pub async fn character_look(path: String) -> Result<lab_catalog::CharacterLook, String> {
-    blocking(move || lab_catalog::character_look(path).map_err(|e| e.to_string())).await
+pub async fn character_look(
+    app: AppHandle,
+    path: String,
+) -> Result<lab_catalog::CharacterLook, String> {
+    blocking(move || {
+        let catalog = wait(&app)?;
+        let assets = app.sc_render().assets()?;
+        catalog
+            .character_look(&assets, path)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The player's character (actor, body, everything worn) from the same

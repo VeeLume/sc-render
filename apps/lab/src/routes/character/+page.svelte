@@ -33,6 +33,13 @@
 	/** The chosen file's path; empty for the materials' own colours. */
 	let lookPath = $state('');
 	let looks = new Map<string, PartLook>();
+	/** Shared with the Try on page. */
+	const lookName = storedValue('character.look', '', (v): v is string => typeof v === 'string');
+
+	function pickLook() {
+		lookName.value = characterFiles.find((f) => f.path === lookPath)?.name ?? '';
+		return loadLook();
+	}
 
 	async function loadLook() {
 		looks = new Map();
@@ -132,7 +139,7 @@
 			const files = await commands.listCharacterFiles();
 			if (files.status === 'ok') {
 				characterFiles = files.data;
-				lookPath = files.data[0]?.path ?? '';
+				lookPath = (files.data.find((f) => f.name === lookName.value) ?? files.data[0])?.path ?? '';
 			}
 			await loadLook();
 		})();
@@ -241,7 +248,7 @@
 				/>
 				<label class="grid gap-1">
 					<span>Colours</span>
-					<select class="h-9 rounded-md border bg-background px-2" bind:value={lookPath} onchange={loadLook}>
+					<select class="h-9 rounded-md border bg-background px-2" bind:value={lookPath} onchange={pickLook}>
 						<option value="">Material defaults</option>
 						{#each characterFiles as f (f.path)}
 							<option value={f.path}>{f.name} ({new Date(f.modified * 1000).toLocaleDateString()})</option>

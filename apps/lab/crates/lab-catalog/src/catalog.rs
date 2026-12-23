@@ -6,6 +6,7 @@
 //! and the names the log shows.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use sc_extract::{
     AssetConfig, AssetData, CharacterDefinition, CrcIndex, Datacore, Guid, RecordCollection,
@@ -17,6 +18,7 @@ use sc_render::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::look::{CharacterLook, LookFiles, character_look};
 use crate::ships::{
     ExposureDirection, Hangar, HangarShip, ShipSummary, ShotResult, ShotSpec, WeaponSummary,
 };
@@ -74,6 +76,7 @@ pub struct Catalog {
     /// Record name (without the `EntityClassDefinition.` prefix) per item
     /// and vehicle.
     records: HashMap<Guid, String>,
+    look_files: LookFiles,
     hangar: Hangar,
 }
 
@@ -145,6 +148,7 @@ impl Catalog {
                 records.insert(r.id(), short.to_string());
             }
         }
+        let look_files = LookFiles::build(&datacore);
         let hangar = Hangar::build(&datacore, &items, source, &data.locale);
         // Items only: vehicles have visuals too, but are listed as ships.
         let labels = records
@@ -168,8 +172,18 @@ impl Catalog {
             crcs,
             labels,
             records,
+            look_files,
             hangar,
         })
+    }
+
+    /// What a saved character (`.chf`) changes on its items.
+    pub fn character_look(
+        &self,
+        assets: &Assets,
+        path: impl Into<PathBuf>,
+    ) -> Result<CharacterLook> {
+        character_look(assets, &self.look_files, path)
     }
 
     fn record(&self, guid: &Guid) -> String {

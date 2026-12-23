@@ -3,13 +3,14 @@
 //! colours (`.chf`). An app embedding sc-render brings its own equivalent.
 
 mod catalog;
+mod face;
 mod locations;
 mod look;
 mod ships;
 
 pub use catalog::{Body, Catalog, ChildSpec, FALLBACK, InventoryNode, ItemSummary, TryOn};
 pub use locations::{location, locations};
-pub use look::{CharacterFile, CharacterLook, character_files, character_look};
+pub use look::{CharacterFile, CharacterLook, character_files};
 pub use ships::{
     ComponentDamage, ExposureDirection, HangarShip, HullPart, ShipComponent, ShipSummary,
     ShotResult, ShotSpec, WeaponSummary,

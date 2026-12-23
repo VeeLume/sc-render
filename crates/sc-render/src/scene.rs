@@ -122,8 +122,9 @@ pub struct SceneLight {
     pub casts_shadows: bool,
 }
 
-/// Colour overrides for one item of a character (a saved character's hair
-/// dye, eye and skin colour), applied by the materials that read them.
+/// What a saved character changes on one of its items: hair dye, eye and skin
+/// colour, makeup. The names are the shader's own parameters and slots, and
+/// each value takes the place of the material's.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PartLook {
@@ -131,10 +132,29 @@ pub struct PartLook {
     pub item: String,
     /// The material the values come from (`HairDyeMaterial`).
     pub material: String,
+    /// The `.mtl` the item wears instead of its own (a head's skin).
+    pub material_file: Option<String>,
+    /// The submaterials the values are for; the others keep their own.
+    pub submaterials: Vec<u32>,
+    /// Texture files by slot (`TexSlot13`).
+    pub textures: Vec<(String, String)>,
     /// Named numbers (`DyeAmount`, `BaseMelanin`).
     pub params: Vec<(String, f32)>,
-    /// Named colours, sRGB bytes (`HairDyeColor1`, `EyeColor`).
+    /// Named colours, sRGB bytes (`DyeColor`, `FinalSkinTone`).
     pub colors: Vec<(String, [u8; 3])>,
+    /// On a head: the face. What the head carries and has no shape of its own
+    /// (hair, brows) follows the head's surface.
+    pub shapes: Vec<MeshShape>,
+}
+
+/// How a mesh differs from its file.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MeshShape {
+    /// The geometry file, lower case.
+    pub geometry: String,
+    /// Metres each vertex moves: x, y, z in file order.
+    pub offsets: Vec<f32>,
 }
 
 /// A pose: the orientation offset on top of the default (90, 0, 0), and a

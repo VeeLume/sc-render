@@ -5,10 +5,11 @@
 // fitted to 70% of the cell's width, height and depth, lit by its category's
 // light group (rotated (90,180,0), projectors along local +X).
 import * as THREE from 'three';
-import type { BoneInfo, ModelInfo, PartLook, SceneItem, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
+import type { BoneInfo, ModelInfo, MeshShape, PartLook, SceneItem, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
 import { Library, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
-import { buildMaterial, lightBySurroundings } from './materials';
+import { FaceField, faceOffsets, moveVertices } from './face';
+import { buildMaterial, lightBySurroundings, softEdges } from './materials';
 /** A tint palette: entries A, B, C and the logo. */
 export interface Palette {
 	entries: ScenePaletteEntry[];
@@ -64,6 +65,9 @@ const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
 	linear: THREE.LinearToneMapping,
 	game: GAME_TONE_MAPPING
 };
+
+/** What blends on a head, from the skin outwards; all else (a visor) after it. */
+const BLEND_ORDER = { onSkin: -3, brows: -2, hair: -1 };
 
 /** A character's colour overrides by item GUID. */
 export type Looks = Map<string, PartLook>;
@@ -652,6 +656,12 @@ export async function buildScene(lib: Library, root: ScenePart, log: string[]): 
  * that, a node of its geometry (a .cga helper); it is drawn with its own
  * palette, not its parent's.
  */
+/** A saved character's face, for the head and what it carries. */
+interface Face {
+	shapes: MeshShape[];
+	field: FaceField;
+}
+
 async function buildItem(
 	lib: Library,
 	item: ScenePart,
@@ -659,12 +669,15 @@ async function buildItem(
 	depth: number,
 	character: CharacterRig,
 	looks: Looks,
-	models: Models
+	models: Models,
+	/** The face of the head this hangs on. */
+	face?: Face
 ): Promise<THREE.Group> {
 	const pad = '  '.repeat(depth);
 	log.push(`${pad}${item.record}`);
 	const group = new THREE.Group();
 	const palette = item.palette ? { entries: item.palette, decal: item.palette_decal } : undefined;
+	const look = looks.get(item.guid);
 	for (const piece of item.pieces) {
 		const key = piece.geometry.toLowerCase();
 		let loading = models.get(key);
@@ -680,17 +693,21 @@ async function buildItem(
 		});
 		if (!loaded) continue;
 		const { info, buffer } = loaded;
-		const mtlPath = piece.material ?? info.material;
+		const headShape = look?.shapes.find((s) => s.geometry === key && s.offsets.length === info.vertex_count * 3);
+		if (look && headShape) {
+			const base = new Float32Array(buffer, info.positions_offset, info.vertex_count * 3);
+			face = { shapes: look.shapes, field: new FaceField(base, headShape.offsets) };
+		}
+		const mtlPath = look?.material_file ?? piece.material ?? info.material;
 		const mtl = mtlPath ? await lib.material(mtlPath) : null;
 		log.push(`${pad}  ${piece.geometry.split('/').pop()}: ${info.vertex_count} vertices, ${info.index_count / 3} triangles`);
 		log.push(`${pad}    material ${mtlPath ?? '—'}: ${mtl?.submaterials.length ?? 0} submaterials`);
-		const look = looks.get(item.guid);
 		// A weighted skin on a posing character binds to the posed skeleton.
 		const skin =
 			character.posing && info.joints_offset != null && piece.geometry.toLowerCase().endsWith('.skin')
 				? { bones: await character.skinBones(piece.geometry), rig: character }
 				: undefined;
-		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, palette, look, skin, item.hidden_zones));
+		group.add(await buildModel(lib, info, buffer, mtl?.submaterials ?? [], depth ? [] : log, palette, look, skin, item.hidden_zones, face && { ...face, geometry: key }));
 	}
 	if (!item.attachments.length) return group;
 	const bones = item.skeleton ? await lib.skeleton(item.skeleton) : [];
@@ -726,7 +743,7 @@ async function buildItem(
 		}
 		const on = name ? `${at.bone} (${bone || posed ? 'bone' : 'node'})` : 'its skeleton (skinned)';
 		log.push(`${pad}  on ${on}${at.item_helper ? ` by its ${at.item_helper}` : ''}:`);
-		const child = await buildItem(lib, at.part, log, depth + 1, character, looks, models);
+		const child = await buildItem(lib, at.part, log, depth + 1, character, looks, models, face);
 		// The port's offset, then the child moved so its own helper (not its
 		// origin) sits on the port.
 		const holder = new THREE.Group();
@@ -803,20 +820,26 @@ async function buildModel(
 	look?: PartLook,
 	skin?: SkinBinding,
 	/** Zones that something worn covers (`ScenePart.hidden_zones`). */
-	hidden: number[] = []
+	hidden: number[] = [],
+	face?: Face & { geometry: string }
 ) {
 	const n = info.vertex_count;
+	let positions = new Float32Array(buf, info.positions_offset, n * 3);
+	let normals = info.normals_offset != null ? new Float32Array(buf, info.normals_offset, n * 3) : null;
+	const indices = new Uint32Array(buf, info.indices_offset, info.index_count);
+	if (face) {
+		const offsets = faceOffsets(face.geometry, positions, face.shapes, face.field);
+		({ positions, normals } = moveVertices(positions, normals, indices, offsets));
+	}
 	const geomAttrs: Record<string, THREE.BufferAttribute> = {
-		position: new THREE.BufferAttribute(new Float32Array(buf, info.positions_offset, n * 3), 3)
+		position: new THREE.BufferAttribute(positions, 3)
 	};
-	if (info.normals_offset != null)
-		geomAttrs.normal = new THREE.BufferAttribute(new Float32Array(buf, info.normals_offset, n * 3), 3);
+	if (normals) geomAttrs.normal = new THREE.BufferAttribute(normals, 3);
 	if (info.uvs_offset != null) geomAttrs.uv = new THREE.BufferAttribute(new Float32Array(buf, info.uvs_offset, n * 2), 2);
 	// Raw vertex colour under its own name: `color` would make three tint the
 	// diffuse with it; LayerBlend decodes decal coordinates from it instead.
 	if (info.colors_offset != null)
 		geomAttrs.scColor = new THREE.BufferAttribute(new Uint8Array(buf, info.colors_offset, n * 4), 4, true);
-	const indices = new Uint32Array(buf, info.indices_offset, info.index_count);
 	let skeleton: THREE.Skeleton | null = null;
 	if (skin && info.joints_offset != null && info.weights_offset != null) {
 		geomAttrs.skinIndex = new THREE.BufferAttribute(new Uint16Array(buf, info.joints_offset, n * 4), 4);
@@ -864,7 +887,7 @@ async function buildModel(
 		const sub = single ?? subs[sm.material];
 		const id = single ? 0 : sm.material;
 		if (!materialCache.has(id)) {
-			materialCache.set(id, sub ? buildMaterial(lib, sub, palette, look) : Promise.resolve(null));
+			materialCache.set(id, sub ? buildMaterial(lib, sub, palette, look && (single || look.submaterials.includes(id)) ? look : undefined) : Promise.resolve(null));
 		}
 		const material = await materialCache.get(id)!;
 		if (!material) {
@@ -879,19 +902,25 @@ async function buildModel(
 		// which defeats frustum culling and instance culling.
 		g.boundingBox = indexedBox(geomAttrs.position.array as Float32Array, own);
 		g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
-		let mesh: THREE.Mesh;
-		if (skeleton) {
-			const skinned = new THREE.SkinnedMesh(g, material);
-			// Model-space bones: no bind transform of the mesh's own.
-			skinned.bindMode = THREE.DetachedBindMode;
-			skinned.bind(skeleton, new THREE.Matrix4());
-			skinned.frustumCulled = false;
-			mesh = skinned;
-		} else {
-			mesh = new THREE.Mesh(g, material);
+		for (const layer of [material, softEdges.get(material)]) {
+			if (!layer) continue;
+			let mesh: THREE.Mesh;
+			if (skeleton) {
+				const skinned = new THREE.SkinnedMesh(g, layer);
+				// Model-space bones: no bind transform of the mesh's own.
+				skinned.bindMode = THREE.DetachedBindMode;
+				skinned.bind(skeleton, new THREE.Matrix4());
+				skinned.frustumCulled = false;
+				mesh = skinned;
+			} else {
+				mesh = new THREE.Mesh(g, layer);
+			}
+			mesh.name = sub?.name ?? `sub${sm.material}`;
+			// Brows come with a coat under them; hair hangs over both.
+			if (layer !== material) mesh.renderOrder = subs.some((x) => x.features.includes('HAIR_COAT')) ? BLEND_ORDER.brows : BLEND_ORDER.hair;
+			else if (layer.userData.onSkin) mesh.renderOrder = BLEND_ORDER.onSkin;
+			(sm.node != null && nodes[sm.node] ? nodes[sm.node] : root).add(mesh);
 		}
-		mesh.name = sub?.name ?? `sub${sm.material}`;
-		(sm.node != null && nodes[sm.node] ? nodes[sm.node] : root).add(mesh);
 	}
 	log.push(`${info.submeshes.length - skipped} submeshes drawn, ${skipped} skipped (proxy / NoDraw)`);
 	for (const [i, sub] of subs.entries()) log.push(`  [${i}] ${sub.name} · ${sub.shader} · ${sub.features.join(' ')}`);
