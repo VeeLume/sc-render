@@ -3532,7 +3532,7 @@ dependencies = [
 
 [[package]]
 name = "sc-render"
-version = "0.6.23"
+version = "0.6.25"
 dependencies = [
  "half",
  "image_dds",
@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-sc-render"
-version = "0.6.23"
+version = "0.6.25"
 dependencies = [
  "sc-render",
  "tauri",
