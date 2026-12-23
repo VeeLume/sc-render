@@ -11,7 +11,7 @@ crates/sc-render/                GPU prep: models packed for upload, .mtl as dat
                                  holotable's scene.
                                  `mannequin_scene` / `character_scene`: any items tried on.
 crates/tauri-plugin-sc-render/   Commands (load_model / load_material / load_skeleton /
-                                 load_pose) and the
+                                 load_pose / window_shown) and the
                                  `scr` byte scheme; `RenderState::evict` for a resident host.
                                  Capability `sc-render:default`.
 packages/sc-render/              @veelume/sc-render: Cell (items: materials, posing, capture)
@@ -54,8 +54,10 @@ Nothing here may ship game data: every asset is read from the local install at r
   holotable versions make it two types). Compare `scene_probe` output (lab-catalog example)
   before and after.
 - **A view draws on demand.** No animation loop: a frame comes from orbit, resize or a setter,
-  and from the holo only while parts are swapping in or fading. Hosts are resident tray apps;
-  `dispose` must free the GPU memory.
+  and from the holo only while parts are swapping in or fading. The one exception is
+  `Cell.play`, and only while the canvas is on screen and its window shows
+  (`RenderSource.shown`: WebView2 does not tell the page it was minimised or hidden). Hosts are
+  resident tray apps; `dispose` must free the GPU memory.
 - **The holo is built in Rust** (`Assets::holo`) and posted to WebView2 as a shared buffer: one
   file at a time over the bridge cost a capital ship 6 to 13 s. It opens at the game's level 2
   and each part refines on its own (`holo-model.ts`; `REFINE_PIXELS` is the one tuned number).
@@ -68,6 +70,10 @@ Nothing here may ship game data: every asset is read from the local install at r
   Values go only to the submaterials the game's customizer edits (`PartLook.submaterials`). Skin
   scatter (`SKIN_LIGHT_GLSL`), the eyelids' shade, hair's self-shadow and its density up close
   (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's.
+- **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in
+  Rust (`Assets::motion`, `/motion`); `CharacterRig.follow` / `move` carry bones, worn items and
+  added bones along. The figure is framed, and `capture` taken, in the still pose. Cloth and
+  straps stay stiff.
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure

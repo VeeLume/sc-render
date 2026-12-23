@@ -23,8 +23,9 @@
 	let cell = $state<Cell | null>(null);
 	let character = $state<InventoryNode | null>(null);
 	let body = $state<Body>('Female');
-	/** Natural standing pose, or the skeleton's bind (A-) pose. */
-	let natural = $state(true);
+	/** Standing (in the idle animation or still), or the skeleton's bind (A-) pose. */
+	let stance = $state<'idle' | 'still' | 'bind'>('idle');
+	const natural = $derived(stance !== 'bind');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let log = $state<string[]>([]);
@@ -78,6 +79,7 @@
 			const res = await commands.itemScene(character.guid, childrenOf(character), body);
 			if (res.status !== 'ok') throw new Error(res.error);
 			if (mine !== request) return;
+			await cell.play(stance === 'idle' ? 'idle' : null);
 			// Frame the figure in this view, not in an inventory cell.
 			log = await cell.show({ ...res.data, aspect: VIEW_ASPECT }, LIGHTS, rendered, looks, natural);
 			rendered = true;
@@ -86,6 +88,15 @@
 		} finally {
 			if (mine === request) busy = false;
 		}
+	}
+
+	function setStance(next: typeof stance) {
+		const rebuild = (next === 'bind') !== (stance === 'bind');
+		stance = next;
+		if (rebuild) {
+			rendered = false;
+			scheduleRender();
+		} else cell?.play(next === 'idle' ? 'idle' : null).catch((e) => (error = String(e)));
 	}
 
 	let renderTimer: ReturnType<typeof setTimeout> | undefined;
@@ -228,15 +239,12 @@
 				<h3 class="font-medium">Figure</h3>
 				<Segmented
 					options={[
-						{ value: 'natural', label: 'Natural' },
+						{ value: 'idle', label: 'Idle' },
+						{ value: 'still', label: 'Still' },
 						{ value: 'bind', label: 'Bind pose' }
 					]}
-					value={natural ? 'natural' : 'bind'}
-					onchange={(v) => {
-						natural = v === 'natural';
-						rendered = false;
-						scheduleRender();
-					}}
+					value={stance}
+					onchange={(v) => setStance(v as typeof stance)}
 				/>
 				<Segmented
 					options={[

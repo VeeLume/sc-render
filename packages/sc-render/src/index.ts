@@ -6,6 +6,7 @@ export { Cell, type CellOptions, type Looks, type Palette, type ToneMap } from '
 export {
 	Library,
 	type DecodeKind,
+	type MotionData,
 	type RenderSource,
 	type TextureData,
 	type TextureKind,

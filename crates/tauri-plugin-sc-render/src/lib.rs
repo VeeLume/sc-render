@@ -22,6 +22,9 @@
 //! - `scr://localhost/texture?path=…&kind=color|normal|gloss|normal_gloss&max=1024`:
 //!   header (width, height, sRGB flag, level count, levels left out for `max`
 //!   as `u32` LE), then every level's RGBA8, largest first, each half the one before.
+//! - `scr://localhost/motion?path=…&skeleton=…`: an animation on a skeleton;
+//!   header (frames per second, frame count, bone count as `u32` LE), then
+//!   [`Motion::data`] as `f32` LE.
 //! - `scr://localhost/hue_lut`: header (width, height, depth as `u32` LE),
 //!   then RGBA8.
 //! - `scr://localhost/surroundings?path=…&file=…`: a `SurroundingsRef`'s
@@ -56,7 +59,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             load_material,
             load_skeleton,
             load_pose,
-            load_holo
+            load_holo,
+            window_shown
         ])
         .register_asynchronous_uri_scheme_protocol("scr", protocol)
         .setup(|app, _| {
@@ -505,6 +509,14 @@ async fn load_skeleton(
         .map_err(|e| e.to_string())
 }
 
+/// Whether the calling window is on the desktop, neither minimised nor hidden.
+/// WebView2 keeps telling its page it is visible either way.
+#[tauri::command]
+async fn window_shown<R: Runtime>(window: tauri::Window<R>) -> Result<bool, String> {
+    let shown = window.is_visible().map_err(|e| e.to_string())?;
+    Ok(shown && !window.is_minimized().map_err(|e| e.to_string())?)
+}
+
 /// A skeleton's bones at the first frame of an animation.
 #[tauri::command]
 async fn load_pose(
@@ -599,6 +611,21 @@ fn serve(state: &RenderState, request: &Request<Vec<u8>>) -> Result<Vec<u8>, Str
             out.extend(s.width.to_le_bytes());
             out.extend(s.height.to_le_bytes());
             out.extend_from_slice(&s.data);
+            Ok(out)
+        }
+        "/motion" => {
+            let skeleton = query.get("skeleton").ok_or("missing skeleton")?;
+            let m = state
+                .requested(install)?
+                .motion(skeleton, path)
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::with_capacity(12 + m.data.len() * 4);
+            for n in [m.fps, m.frames, m.bones] {
+                out.extend(n.to_le_bytes());
+            }
+            for v in &m.data {
+                out.extend(v.to_le_bytes());
+            }
             Ok(out)
         }
         "/model" => state

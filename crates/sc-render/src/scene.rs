@@ -30,8 +30,20 @@ pub struct SceneItem {
     /// The animation whose first frame a character stands in; `None` for
     /// anything else, or an actor without a known one.
     pub clip: Option<String>,
+    /// The animations a character can play in a loop; empty for anything else.
+    pub motions: Vec<SceneMotion>,
     /// What could not be resolved (shown in the log).
     pub notes: Vec<String>,
+}
+
+/// An animation a character can play.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SceneMotion {
+    /// The same for both bodies: `idle`.
+    pub id: String,
+    /// The `.caf` for this character's skeleton.
+    pub clip: String,
 }
 
 /// One item's geometry and what hangs on it.
@@ -234,6 +246,11 @@ impl SceneItem {
                 .then(|| scene.root.skeleton.as_deref().and_then(standing_clip))
                 .flatten()
                 .map(str::to_string),
+            motions: if scene.is_character() {
+                motions(scene.root.skeleton.as_deref().unwrap_or_default())
+            } else {
+                Vec::new()
+            },
             notes,
         }
     }
@@ -254,6 +271,23 @@ impl SceneItem {
             .collect();
         self.root.cover(&outfit, &hidden_ports, &mut self.notes);
     }
+}
+
+/// What the two player skeletons can play. The idle is the one of the game's
+/// character customizer: ten seconds that end where they start.
+fn motions(skeleton: &str) -> Vec<SceneMotion> {
+    let s = skeleton.to_ascii_lowercase();
+    let idle = if s.ends_with("bhm_skeleton_v7.chr") {
+        "animations/characters/human/male_v7/pu_char_customizer/pu_char_custom_idle_m_01.caf"
+    } else if s.ends_with("bhf_skeleton_v2.chr") {
+        "animations/characters/human/female_v2/pu_char_customizer/pu_char_custom_idle_f_01.caf"
+    } else {
+        return Vec::new();
+    };
+    vec![SceneMotion {
+        id: "idle".to_string(),
+        clip: idle.to_string(),
+    }]
 }
 
 /// The game's own idle stand, unarmed, for the two player skeletons.
@@ -439,6 +473,7 @@ mod tests {
             aspect: 1.0,
             grid: None,
             clip: None,
+            motions: Vec::new(),
             notes: Vec::new(),
         };
         cell.dress(&garments(&[

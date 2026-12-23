@@ -4,6 +4,7 @@ const COMMANDS: &[&str] = &[
     "load_skeleton",
     "load_pose",
     "load_holo",
+    "window_shown",
 ];
 
 fn main() {

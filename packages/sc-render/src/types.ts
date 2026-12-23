@@ -308,6 +308,10 @@ grid: [number, number] | null;
  */
 clip: string | null; 
 /**
+ * The animations a character can play in a loop; empty for anything else.
+ */
+motions: SceneMotion[]; 
+/**
  * What could not be resolved (shown in the log).
  */
 notes: string[] }
@@ -317,6 +321,19 @@ export type SceneLight = { name: string; pos: [number, number, number];
  * `Ang3` degrees; projectors shine along local +X.
  */
 rot: [number, number, number]; color: [number, number, number]; intensity: number; radius: number; fov: number; casts_shadows: boolean }
+
+/**
+ * An animation a character can play.
+ */
+export type SceneMotion = { 
+/**
+ * The same for both bodies: `idle`.
+ */
+id: string; 
+/**
+ * The `.caf` for this character's skeleton.
+ */
+clip: string }
 
 /**
  * A palette's logo and the colours of its three parts, which also recolour

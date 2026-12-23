@@ -21,8 +21,8 @@ pub use location::{Location, LocationLight, Room, Star, Surroundings, Surroundin
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use outfit::{Outfit, character_scene, mannequin_scene};
 pub use scene::{
-    Fallback, MeshShape, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteDecal,
-    ScenePaletteEntry, ScenePart, ScenePiece,
+    Fallback, MeshShape, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, SceneMotion,
+    ScenePaletteDecal, ScenePaletteEntry, ScenePart, ScenePiece,
 };
 pub use ship::{InteriorBrush, NodePart, ShipScene};
 pub use texture::{Mip, Rgba, TextureKind, Volume};
@@ -147,6 +147,33 @@ impl Assets {
             .collect())
     }
 
+    /// Every frame of an animation (`.caf`) on a skeleton. Bones the clip
+    /// leaves out keep their place relative to their parent.
+    pub fn motion(&self, skeleton: &str, clip: &str) -> Result<Motion> {
+        let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
+        let clips = sc_extract::AnimationClips::read(&self.source, clip)?;
+        let mut pose = sc_extract::Pose::new(&s);
+        let clip = clips.clips.first();
+        let frames = clip.map_or(1, |c| u32::from(c.last_frame()) + 1);
+        let mut data = Vec::with_capacity(frames as usize * s.bones.len() * Motion::STRIDE);
+        for frame in 0..frames {
+            pose.reset();
+            if let Some(clip) = clip {
+                pose.apply(clip, frame as f32, 1.0);
+            }
+            for at in pose.model_space() {
+                data.extend(at.position);
+                data.extend(at.rotation);
+            }
+        }
+        Ok(Motion {
+            fps: clip.map_or(30, |c| u32::from(c.fps.max(1))),
+            frames,
+            bones: s.bones.len() as u32,
+            data,
+        })
+    }
+
     /// A `.mtl` file (authored path, extension optional).
     pub fn material(&self, path: &str) -> Result<MaterialInfo> {
         let path = if path.to_ascii_lowercase().ends_with(".mtl") {
@@ -194,6 +221,21 @@ pub struct BoneInfo {
     pub position: [f32; 3],
     /// Quaternion `(x, y, z, w)`.
     pub rotation: [f32; 4],
+}
+
+/// An animation played on a skeleton: every bone at every frame.
+pub struct Motion {
+    pub fps: u32,
+    pub frames: u32,
+    pub bones: u32,
+    /// Position and rotation `(x, y, z, w)` in the model's space, bone after
+    /// bone in the skeleton's order, frame after frame.
+    pub data: Vec<f32>,
+}
+
+impl Motion {
+    /// Numbers per bone.
+    pub const STRIDE: usize = 7;
 }
 
 /// A `.mtl` file as the renderer consumes it.

@@ -5,8 +5,8 @@
 // fitted to 70% of the cell's width, height and depth, lit by its category's
 // light group (rotated (90,180,0), projectors along local +X).
 import * as THREE from 'three';
-import type { BoneInfo, ModelInfo, MeshShape, PartLook, SceneItem, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
-import { Library, type RenderSource } from './library';
+import type { BoneInfo, ModelInfo, MeshShape, PartLook, SceneItem, SceneMotion, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
+import { Library, type MotionData, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
 import { FaceField, faceOffsets, moveVertices } from './face';
 import { buildMaterial, lightBySurroundings, softEdges } from './materials';
@@ -88,6 +88,20 @@ export class Cell {
 	private envMap: THREE.Texture | null = null;
 	private shaderErrors: string[] = [];
 	private readonly lib: Library;
+	/** The shown item's skeleton and what it can play. */
+	private rig: CharacterRig | null = null;
+	private motions: SceneMotion[] = [];
+	/** What `play` asked for, by `SceneMotion.id`; stays over the next `show`. */
+	private playing: string | null = null;
+	private motion: MotionData | null = null;
+	private started = 0;
+	private tick = 0;
+	/** On screen, as far as the page can tell. */
+	private inView = true;
+	private readonly watch: IntersectionObserver;
+	/** The window is showing, as last heard from the host. */
+	private windowShown = true;
+	private asking: ReturnType<typeof setTimeout> | undefined;
 
 	/** Cell width / height; set per item in `show`. */
 	aspect = 1;
@@ -113,6 +127,11 @@ export class Cell {
 				if (info?.trim()) this.shaderErrors.push(`shader error (${stage}): ${info.trim()}`);
 			}
 		};
+		this.watch = new IntersectionObserver((seen) => {
+			this.inView = seen[seen.length - 1].isIntersecting;
+			this.run();
+		});
+		this.watch.observe(canvas);
 		this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
 		// A cell is 1 unit high; back off until it fills the vertical FOV.
 		this.camera.position.set(0, 0, -0.5 / Math.tan((FOV / 2) * DEG));
@@ -148,6 +167,7 @@ export class Cell {
 		const ratio = this.renderer.getPixelRatio();
 		const turn = this.turn?.quaternion.clone();
 		const view = { zoom: this.zoom, pan: this.pan.clone() };
+		if (this.motion) this.rig?.move(null);
 		this.renderer.setPixelRatio(1);
 		this.renderer.setSize(width, height, false);
 		this.camera.aspect = width / height;
@@ -165,6 +185,7 @@ export class Cell {
 		if (turn) this.turn!.quaternion.copy(turn);
 		this.zoom = view.zoom;
 		this.pan.copy(view.pan);
+		if (this.motion) this.rig?.move(this.motion, this.seconds());
 		this.applyView();
 		return out;
 	}
@@ -191,6 +212,11 @@ export class Cell {
 		await rig.init(pose ?? character, fx.clip);
 		for (const n of rig.notes) log.push(`pose: ${n}`);
 		const model = await buildItem(this.lib, fx.root, log, 0, rig, looks, new Map());
+		const wanted = this.playing;
+		const motion = await this.motionFor(rig, fx.motions).catch((e: unknown) => {
+			log.push(`motion ${this.playing}: ${e}`);
+			return null;
+		});
 
 		// Pose: defaultOrientation (90,0,0) + category offset, about the bounds centre.
 		const rot = new THREE.Group();
@@ -235,6 +261,11 @@ export class Cell {
 			return log;
 		}
 		if (this.item) this.scene.remove(this.item);
+		// Measured standing still; from here on it may move.
+		this.rig = rig;
+		this.motions = fx.motions;
+		this.motion = motion;
+		if (motion) rig.move(motion, this.seconds());
 		// The pivot puts the bounds centre at the origin, so the turntable
 		// turns the item in place.
 		const turn = new THREE.Group();
@@ -251,8 +282,78 @@ export class Cell {
 		this.setLights(fx, opts);
 		// The cell's aspect may have changed the fit.
 		this.applyView();
+		this.run();
+		// Asked for something else while this one was loading.
+		if (wanted !== this.playing) await this.play(this.playing);
 		log.push(...this.shaderErrors.splice(0));
 		return log;
+	}
+
+	/**
+	 * Play one of the shown item's motions (`SceneItem.motions`, by id) over
+	 * and over, or `null` to stand still again. The next `show` goes on with
+	 * it. Frames are drawn only while the canvas is on screen and its window
+	 * shows (`RenderSource.shown`). Rejects if it cannot be read.
+	 */
+	async play(id: string | null): Promise<void> {
+		if (id !== this.playing) this.started = performance.now();
+		this.playing = id;
+		const { rig, motions } = this;
+		if (!rig) return;
+		const motion = await this.motionFor(rig, motions);
+		if (rig !== this.rig || id !== this.playing) return;
+		this.motion = motion;
+		rig.move(motion, this.seconds());
+		this.render();
+		this.run();
+	}
+
+	private async motionFor(rig: CharacterRig, motions: SceneMotion[]): Promise<MotionData | null> {
+		const clip = motions.find((m) => m.id === this.playing)?.clip;
+		return clip ? rig.motion(clip) : null;
+	}
+
+	private seconds(): number {
+		return (performance.now() - this.started) / 1000;
+	}
+
+	/** Draw frame after frame for as long as something moves in view. */
+	private run() {
+		if (!this.motion || !this.inView) {
+			clearTimeout(this.asking);
+			this.asking = undefined;
+			this.windowShown = true;
+		} else this.asking ??= setTimeout(() => this.askShown(), 1000);
+		if (!this.motion || !this.inView || !this.windowShown) {
+			cancelAnimationFrame(this.tick);
+			this.tick = 0;
+			return;
+		}
+		if (this.tick) return;
+		let last = 0;
+		const step = (now: number) => {
+			this.tick = requestAnimationFrame(step);
+			// No more than 60 a second, on any screen.
+			if (now - last < 15) return;
+			last = now;
+			this.rig?.move(this.motion, this.seconds());
+			this.render();
+		};
+		this.tick = requestAnimationFrame(step);
+	}
+
+	/** Ask the host once a second whether the window shows, for as long as something plays. */
+	private async askShown() {
+		const { shown } = this.lib.source;
+		if (!shown) return;
+		const timer = this.asking;
+		// A host that cannot tell counts as showing.
+		const now = await shown().catch(() => true);
+		// Stopped, or started anew, while asking.
+		if (timer !== this.asking) return;
+		this.asking = undefined;
+		this.windowShown = now;
+		this.run();
 	}
 
 	setLights(fx: SceneItem, opts: CellOptions) {
@@ -384,6 +485,10 @@ export class Cell {
 
 	/** Free the WebGL context (a page leaving must call this; contexts are few). */
 	dispose() {
+		this.watch.disconnect();
+		this.motion = null;
+		this.run();
+		this.generation++;
 		this.renderer.dispose();
 		this.renderer.forceContextLoss();
 	}
@@ -473,6 +578,12 @@ class CharacterRig {
 	private readonly base = new Map<string, { bind: THREE.Matrix4; parent: string | null }>();
 	private readonly posedBase = new Map<string, THREE.Matrix4>();
 	private readonly posedExtra = new Map<string, Promise<THREE.Matrix4 | null>>();
+	/** The base bone an added one hangs from, over any others between them. */
+	private readonly carrier = new Map<string, string>();
+	/** The base bones in the skeleton's order, as a motion has them. */
+	private order: string[] = [];
+	/** What moves with a base bone: `to` is that bone times `offset`. */
+	private followers: { bone: string; offset: THREE.Matrix4 | null; to: THREE.Matrix4 }[] = [];
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
 	posing = false;
 	/** What the pose did, for the render log. */
@@ -495,6 +606,7 @@ class CharacterRig {
 		if (!pose || !chr?.toLowerCase().endsWith('.chr')) return;
 		const bones = await this.lib.skeleton(chr);
 		if (!bones.length) return;
+		this.order = bones.map((b) => b.name.toLowerCase());
 		for (const b of bones) {
 			const parent = b.parent != null ? bones[b.parent]?.name.toLowerCase() ?? null : null;
 			this.base.set(b.name.toLowerCase(), { bind: boneMatrix(b), parent });
@@ -511,6 +623,12 @@ class CharacterRig {
 			this.notes.push(clip!);
 		} else this.notes.push(...standingPose(this.base, this.posedBase));
 		this.posing = true;
+	}
+
+	/** A clip on this skeleton; `null` when nothing here can move. */
+	async motion(clip: string): Promise<MotionData | null> {
+		const chr = this.root.skeleton;
+		return this.posing && chr ? this.lib.motion(chr, clip) : null;
 	}
 
 	skinBones(skin: string): Promise<BoneInfo[]> {
@@ -541,6 +659,46 @@ class CharacterRig {
 		return added ? boneMatrix(added) : null;
 	}
 
+	/**
+	 * Put `to` where the bone `name` is, and keep it there as the character
+	 * moves; `false` for an unknown bone.
+	 */
+	async follow(name: string, to: THREE.Matrix4): Promise<boolean> {
+		const key = name.toLowerCase();
+		const at = await this.posed(key);
+		if (!at) return false;
+		to.copy(at);
+		const bone = this.posedBase.has(key) ? key : this.carrier.get(key);
+		if (bone) this.followers.push({ bone, offset: bone === key ? null : this.posedBase.get(bone)!.clone().invert().multiply(at), to });
+		return true;
+	}
+
+	/** Move everything that follows a bone to `seconds` into `motion` (which repeats), or back to the still pose. */
+	move(motion: MotionData | null, seconds = 0) {
+		const moved = new Map<string, THREE.Matrix4>();
+		if (motion && motion.bones === this.order.length) {
+			// The last frame is the first again.
+			const steps = Math.max(1, motion.frames - 1);
+			const at = (((seconds * motion.fps) % steps) + steps) % steps;
+			const frame = Math.floor(at);
+			const from = frame * motion.bones * 7;
+			const to = Math.min(frame + 1, motion.frames - 1) * motion.bones * 7;
+			const [p, q] = [new THREE.Vector3(), new THREE.Vector3()];
+			const [r, s] = [new THREE.Quaternion(), new THREE.Quaternion()];
+			const used = new Set(this.followers.map((f) => f.bone));
+			this.order.forEach((bone, i) => {
+				if (!used.has(bone)) return;
+				p.fromArray(motion.data, from + i * 7).lerp(q.fromArray(motion.data, to + i * 7), at - frame);
+				r.fromArray(motion.data, from + i * 7 + 3).slerp(s.fromArray(motion.data, to + i * 7 + 3), at - frame);
+				moved.set(bone, new THREE.Matrix4().compose(p, r, IDENTITY_SCALE));
+			});
+		}
+		for (const f of this.followers) {
+			f.to.copy(moved.get(f.bone) ?? this.posedBase.get(f.bone)!);
+			if (f.offset) f.to.multiply(f.offset);
+		}
+	}
+
 	/** The posed model-space matrix of a bone (base or added); `null` if unknown. */
 	posed(name: string): Promise<THREE.Matrix4 | null> {
 		return this.posedChain(name.toLowerCase(), new Set());
@@ -568,6 +726,8 @@ class CharacterRig {
 			if (!parent || !parentKey || seen.has(parentKey)) return boneMatrix(b);
 			const parentPosed = this.posedBase.get(parentKey) ?? (await this.posedChain(parentKey, seen));
 			if (!parentPosed) return boneMatrix(b);
+			const carrier = this.posedBase.has(parentKey) ? parentKey : this.carrier.get(parentKey);
+			if (carrier) this.carrier.set(key, carrier);
 			// Keep its bind offset from where the parent rests.
 			const local = ((await this.rest(parentKey)) ?? boneMatrix(parent)).invert().multiply(boneMatrix(b));
 			return parentPosed.clone().multiply(local);
@@ -724,7 +884,7 @@ async function buildItem(
 		} else if (posed) {
 			// On a posing character the bone is where the pose put it.
 			anchor = new THREE.Object3D();
-			anchor.matrix.copy(posed);
+			await character.follow(name, anchor.matrix);
 			anchor.matrixAutoUpdate = false;
 			group.add(anchor);
 		} else if (bone) {
@@ -914,7 +1074,7 @@ async function buildModel(
 				const bone = new THREE.Bone();
 				bone.name = b.name;
 				bone.matrixAutoUpdate = false;
-				bone.matrixWorld.copy((await skin.rig.posed(b.name)) ?? boneMatrix(b));
+				if (!(await skin.rig.follow(b.name, bone.matrixWorld))) bone.matrixWorld.copy(boneMatrix(b));
 				return bone;
 			})
 		);

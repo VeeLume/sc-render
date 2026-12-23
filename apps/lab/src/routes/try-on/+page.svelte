@@ -101,6 +101,14 @@
 	const names = (guids: string[]) =>
 		new Intl.ListFormat('en').format(guids.map((g) => wearables.get(g)?.label ?? g));
 
+	/** The character shifts and breathes; a mannequin never does. */
+	let moving = $state(true);
+	const motion = $derived(moving && figure === 'character' ? 'idle' : null);
+	function setMoving(next: boolean) {
+		moving = next;
+		cell?.play(motion).catch((e) => (error = String(e)));
+	}
+
 	/** Bumped per request; a slower earlier render does not overwrite a newer one. */
 	let request = 0;
 	let rendered = false;
@@ -123,6 +131,7 @@
 			const { scene, left_out } = res.data;
 			worn = next.filter((g) => !left_out.includes(g));
 			notice = describe(left_out, added);
+			await cell.play(motion);
 			const shown = await cell.show({ ...scene, aspect: viewAspect() }, LIGHTS, rendered, who ? looks : undefined);
 			if (mine !== request) return;
 			log = shown;
@@ -372,6 +381,16 @@
 					value={axisLock}
 					onchange={(v) => (axisLock = v as AxisLock)}
 				/>
+				{#if figure === 'character'}
+					<Segmented
+						options={[
+							{ value: 'idle', label: 'Idle' },
+							{ value: 'still', label: 'Still' }
+						]}
+						value={moving ? 'idle' : 'still'}
+						onchange={(v) => setMoving(v === 'idle')}
+					/>
+				{/if}
 			</section>
 			<RenderLog lines={log} {error} />
 		</div>

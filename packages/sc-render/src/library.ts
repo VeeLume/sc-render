@@ -16,6 +16,17 @@ export interface TextureData {
 	levels: Uint8Array[];
 }
 
+/** An animation played on a skeleton: every bone at every frame. */
+export interface MotionData {
+	/** Frames per second. */
+	fps: number;
+	frames: number;
+	/** Bones per frame, in the order `RenderSource.skeleton` lists them. */
+	bones: number;
+	/** Position and rotation (x, y, z, w) in model space, bone after bone, frame after frame. */
+	data: Float32Array;
+}
+
 /** A 3D texture, RGBA8, `width` x `height` x `depth`. */
 export interface VolumeData {
 	width: number;
@@ -56,6 +67,16 @@ export interface RenderSource {
 	 * A source without it gives characters a simpler standing pose.
 	 */
 	pose?(skeleton: string, clip: string): Promise<BoneInfo[]>;
+	/**
+	 * A whole animation (`SceneItem.motions`) on a skeleton. Characters stand
+	 * still on a source without it.
+	 */
+	motion?(skeleton: string, clip: string): Promise<MotionData>;
+	/**
+	 * Whether the window is showing, for a host whose page is not told when it
+	 * is minimised or hidden. Asked once a second while something moves.
+	 */
+	shown?(): Promise<boolean>;
 	/** A texture, its largest level no wider or taller than `max`. */
 	texture(path: string, kind: DecodeKind, max: number): Promise<TextureData>;
 	/** The LayerBlend hue-shift lookup table (8 x 8 x 16). */
@@ -87,6 +108,7 @@ const libraries = new WeakMap<RenderSource, Library>();
 /** A source's assets, loaded once. */
 export class Library {
 	private readonly materials = new Map<string, Promise<MaterialInfo | null>>();
+	private latestMotion: { key: string; data: Promise<MotionData | null> } | null = null;
 	private readonly skeletons = new Map<string, Promise<BoneInfo[]>>();
 	private readonly textures = new Map<string, Promise<THREE.DataTexture | null>>();
 	private lut: Promise<THREE.Data3DTexture | null> | undefined;
@@ -140,6 +162,19 @@ export class Library {
 				return [];
 			})
 		);
+	}
+
+	/** A whole animation; `null` from a source that has none. Only the latest is kept. */
+	motion(skeleton: string, clip: string): Promise<MotionData | null> {
+		const key = `${skeleton}|${clip}`.toLowerCase();
+		if (this.latestMotion?.key !== key) {
+			const data = this.source.motion?.(skeleton, clip) ?? Promise.resolve(null);
+			this.latestMotion = { key, data };
+			data.catch(() => {
+				if (this.latestMotion?.data === data) this.latestMotion = null;
+			});
+		}
+		return this.latestMotion.data;
 	}
 
 	/** A decoded texture with its stored mip chain, repeating; `null` if missing. */

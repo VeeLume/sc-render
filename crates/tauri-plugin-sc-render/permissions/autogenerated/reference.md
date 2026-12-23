@@ -1,6 +1,6 @@
 ## Default Permission
 
-Load models, materials, skeletons, poses and holograms; the scr scheme needs no permission.
+Load models, materials, skeletons, poses and holograms, and tell whether the window is showing; the scr scheme needs no permission.
 
 #### This default permission set includes the following:
 
@@ -9,6 +9,7 @@ Load models, materials, skeletons, poses and holograms; the scr scheme needs no 
 - `allow-load-skeleton`
 - `allow-load-pose`
 - `allow-load-holo`
+- `allow-window-shown`
 
 ## Permission Table
 
@@ -145,6 +146,32 @@ Enables the load_skeleton command without any pre-configured scope.
 <td>
 
 Denies the load_skeleton command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sc-render:allow-window-shown`
+
+</td>
+<td>
+
+Enables the window_shown command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sc-render:deny-window-shown`
+
+</td>
+<td>
+
+Denies the window_shown command without any pre-configured scope.
 
 </td>
 </tr>
