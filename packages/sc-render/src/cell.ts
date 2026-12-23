@@ -804,6 +804,66 @@ function indexedBox(positions: Float32Array, index: Uint32Array): THREE.Box3 {
 		: new THREE.Box3(new THREE.Vector3(), new THREE.Vector3());
 }
 
+/**
+ * The strips of a hair mesh (triangles that share vertices) from its middle
+ * outwards. Strands blend in the order they are drawn, and hair is mostly seen
+ * from outside. A strip stays whole: its triangles among another's show as
+ * tiles.
+ */
+function outwards(positions: Float32Array, indices: Uint32Array): Uint32Array<ArrayBuffer> {
+	const middle = indexedBox(positions, indices).getCenter(new THREE.Vector3());
+	const link = new Map<number, number>();
+	const strip = (v: number): number => {
+		let at = v;
+		for (let up = link.get(at); up !== undefined && up !== at; up = link.get(at)) {
+			link.set(at, link.get(up) ?? up);
+			at = up;
+		}
+		return at;
+	};
+	for (let i = 0; i < indices.length; i += 3) {
+		const to = strip(indices[i]);
+		link.set(to, to);
+		link.set(strip(indices[i + 1]), to);
+		link.set(strip(indices[i + 2]), to);
+	}
+	const strips = new Map<number, { corners: number[]; far: number }>();
+	const at = new THREE.Vector3();
+	for (let i = 0; i < indices.length; i++) {
+		const key = strip(indices[i]);
+		let s = strips.get(key);
+		if (!s) strips.set(key, (s = { corners: [], far: 0 }));
+		s.corners.push(indices[i]);
+		s.far += at.fromArray(positions, indices[i] * 3).distanceTo(middle);
+	}
+	const order = [...strips.values()].sort((a, b) => a.far / a.corners.length - b.far / b.corners.length);
+	return Uint32Array.from(order.flatMap((s) => s.corners));
+}
+
+/**
+ * Which way v of the texture runs at every vertex: along the strands of a hair
+ * card. Told from each triangle by itself, a strip shines in tiles.
+ */
+function strandsAlong(positions: Float32Array, uvs: Float32Array, indices: Uint32Array): Float32Array<ArrayBuffer> {
+	const along = new Float32Array(positions.length);
+	for (let i = 0; i < indices.length; i += 3) {
+		const [a, b, c] = [indices[i], indices[i + 1], indices[i + 2]];
+		const [du1, dv1] = [uvs[b * 2] - uvs[a * 2], uvs[b * 2 + 1] - uvs[a * 2 + 1]];
+		const [du2, dv2] = [uvs[c * 2] - uvs[a * 2], uvs[c * 2 + 1] - uvs[a * 2 + 1]];
+		const way = Math.sign(du1 * dv2 - du2 * dv1);
+		for (let axis = 0; axis < 3; axis++) {
+			const from = positions[a * 3 + axis];
+			const step = way * ((positions[c * 3 + axis] - from) * du1 - (positions[b * 3 + axis] - from) * du2);
+			for (const v of [a, b, c]) along[v * 3 + axis] += step;
+		}
+	}
+	for (let v = 0; v < along.length; v += 3) {
+		const size = Math.hypot(along[v], along[v + 1], along[v + 2]) || 1;
+		for (let axis = 0; axis < 3; axis++) along[v + axis] /= size;
+	}
+	return along;
+}
+
 /** A skin's own bone list and the character rig its bones join (by name). */
 interface SkinBinding {
 	bones: BoneInfo[];
@@ -840,6 +900,8 @@ async function buildModel(
 	// diffuse with it; LayerBlend decodes decal coordinates from it instead.
 	if (info.colors_offset != null)
 		geomAttrs.scColor = new THREE.BufferAttribute(new Uint8Array(buf, info.colors_offset, n * 4), 4, true);
+	if (geomAttrs.uv && subs.some((s) => s.shader === 'HairPBR'))
+		geomAttrs.scAlong = new THREE.BufferAttribute(strandsAlong(positions, geomAttrs.uv.array as Float32Array, indices), 3);
 	let skeleton: THREE.Skeleton | null = null;
 	if (skin && info.joints_offset != null && info.weights_offset != null) {
 		geomAttrs.skinIndex = new THREE.BufferAttribute(new Uint16Array(buf, info.joints_offset, n * 4), 4);
@@ -896,7 +958,8 @@ async function buildModel(
 		}
 		const g = new THREE.BufferGeometry();
 		for (const [k, a] of Object.entries(geomAttrs)) g.setAttribute(k, a);
-		const own = indices.subarray(sm.first_index, sm.first_index + sm.index_count);
+		let own = indices.subarray(sm.first_index, sm.first_index + sm.index_count);
+		if (softEdges.has(material)) own = outwards(geomAttrs.position.array as Float32Array, own);
 		g.setIndex(new THREE.BufferAttribute(own, 1));
 		// The submesh's own bounds: three would take the whole shared buffer's,
 		// which defeats frustum culling and instance culling.

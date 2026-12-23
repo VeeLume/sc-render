@@ -39,10 +39,13 @@
 //                  noise, fading in along the strand (vertex colour R) past
 //                  DyeShift over DyeFadeout. Roughness 0.15 + 0.85 (1 -
 //                  Smoothness). Opacity (red) grows by mip x 0.125 x
-//                  OpacityMipScale. With CARD_ID_MAP the noise is TexSlot4,
-//                  one value per strand, and the melanin varies around it:
-//                  (id - 0.5) x BaseMelaninVariation x 0.5; else the engine's
-//                  noise texture, a procedural stand-in here.
+//                  OpacityMipScale, the mip counted from the file's largest.
+//                  With CARD_ID_MAP the noise is TexSlot4, one value per
+//                  strand, and the melanin varies around it: (id - 0.5) x
+//                  BaseMelaninVariation x 0.5; else the engine's noise texture,
+//                  a procedural stand-in here. PixelDepthOffset is not used:
+//                  the game smooths its noise over time, here it only sinks
+//                  lashes and brows into the skin.
 //                  - HAIR_COAT (stubble, the skin under brows) has no strands
 //                    and blends: opacity ^ (0.8 / OpacityMapGamma), dyed at
 //                    the fixed length 0.015.
@@ -977,12 +980,15 @@ async function hairCap(lib: Library, s: SubMaterialInfo, look?: PartLook): Promi
 	return m;
 }
 
-/** Which way the strands run here: along v of the cards. */
-const HAIR_ALONG_GLSL = `{
-	vec3 across = dFdy( vViewPosition ) * dFdx( vHairUv.x ) - dFdx( vViewPosition ) * dFdy( vHairUv.x );
-	float size = length( across );
-	hairAlong = size > 1e-12 ? across / size : normalize( cross( normal, vec3( 1.0, 0.0, 0.0 ) ) );
-}`;
+/**
+ * The level of a hair's opacity map (counted from the file's largest) that the
+ * game shows with the whole character in view. A fit, on screenshots: closer
+ * up, hair stays as closed as there.
+ */
+const HAIR_FAR_LEVEL = 6;
+
+/** Which way the strands run here: `scAlong`, the mesh's v direction (`strandsAlong`). */
+const HAIR_ALONG_GLSL = `hairAlong = dot( vAlong, vAlong ) > 1e-12 ? normalize( vAlong ) : normalize( cross( normal, vec3( 1.0, 0.0, 0.0 ) ) );`;
 
 /**
  * Light on hair, the game's own (`HairShading`, HairPBR): strands are lit by
@@ -1088,14 +1094,24 @@ async function hair(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<
 		uMelaninColor: { value: hasMelanin ? 1 : 0 },
 		uOpacityMipScale: { value: num('OpacityMipScale', 1) },
 		uHairId: { value: idMap },
+		uSkipped: { value: (alphaMap?.userData.skipped as number | undefined) ?? 0 },
 		uCoatGamma: { value: 0.8 / Math.max(num('OpacityMapGamma', 1), 1e-3) }
 	};
 	const defines = [coat ? '#define SC_COAT' : '', idMap ? '#define SC_HAIR_ID' : ''].filter(Boolean).join('\n');
 	const compile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
 		Object.assign(shader.uniforms, uniforms);
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\n// How far along the strand, and twice how open it lies.\nvarying vec3 vStrand;\nvarying vec2 vHairUv;')
-			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvStrand = scColor.rgb;\nvHairUv = uv;');
+			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\n// How far along the strand, and twice how open it lies.\nvarying vec3 vStrand;\nvarying vec2 vHairUv;\nattribute vec3 scAlong;\nvarying vec3 vAlong;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvStrand = scColor.rgb;\nvHairUv = uv;')
+			.replace(
+				'#include <skinnormal_vertex>',
+				`#include <skinnormal_vertex>
+vAlong = scAlong;
+#ifdef USE_SKINNING
+vAlong = ( skinMatrix * vec4( vAlong, 0.0 ) ).xyz;
+#endif
+vAlong = ( modelViewMatrix * vec4( vAlong, 0.0 ) ).xyz;`
+			);
 		shader.fragmentShader = shader.fragmentShader
 			.replace(
 				'#include <common>',
@@ -1110,11 +1126,14 @@ uniform vec3 uTint, uDyeColor, uDiffuse;
 uniform float uAmbientOcclusion, uSpecularVariation, uRootOcclusion;
 varying vec3 vStrand;
 varying vec2 vHairUv;
+varying vec3 vAlong;
+uniform float uSkipped;
 float hairHash( float i ) { return fract( sin( i * 12.9898 ) * 43758.5453 ); }
 float hairNoise( float x ) {
 	float i = floor( x );
 	return mix( hairHash( i ), hairHash( i + 1.0 ), smoothstep( 0.0, 1.0, fract( x ) ) );
 }
+#define HAIR_FAR_LEVEL ${HAIR_FAR_LEVEL.toFixed(1)}
 float hairVar;
 float hairOcclusion = 1.0, hairReflectance = 1.0, hairGlint = 0.05, hairRough = 0.5;`
 			)
@@ -1169,7 +1188,7 @@ diffuseColor.rgb = hairCol;`
 				`vec2 opacPx = vAlphaMapUv * vec2( textureSize( alphaMap, 0 ) );
 vec2 opacDx = dFdx( opacPx );
 vec2 opacDy = dFdy( opacPx );
-float opacLod = 0.5 * log2( max( max( dot( opacDx, opacDx ), dot( opacDy, opacDy ) ), 1e-8 ) );
+float opacLod = uSkipped + 0.5 * log2( max( max( dot( opacDx, opacDx ), dot( opacDy, opacDy ) ), 1e-8 ) );
 #ifdef SC_COAT
 diffuseColor.a *= pow( texture2D( alphaMap, vAlphaMapUv ).r, uCoatGamma ) * ( 1.0 + max( opacLod, 0.0 ) * 0.125 );
 #else
@@ -1179,6 +1198,15 @@ float opacBias = -1.5 * facing;
 float strandOpacity = texture2D( alphaMap, vAlphaMapUv, opacBias ).r;
 strandOpacity *= mix( 1.0 + max( opacLod + opacBias, 0.0 ) * 0.125 * uOpacityMipScale, 1.0, facing );
 diffuseColor.a *= pow( clamp( strandOpacity, 0.0, 1.0 ), 2.0 / 3.0 );
+// The game's hair closes with distance, and play never comes near enough to
+// see it open. Closer than that, what the far level would cover on top is
+// laid between the strands.
+float farMean = textureLod( alphaMap, vAlphaMapUv, max( HAIR_FAR_LEVEL - uSkipped, 0.0 ) ).r;
+float farCover = pow( clamp( farMean * mix( 1.0 + HAIR_FAR_LEVEL * 0.125 * uOpacityMipScale, 1.0, facing ), 0.0, 1.0 ), 2.0 / 3.0 );
+float between = clamp( ( farCover - farMean ) / max( 1.0 - farMean, 1e-3 ), 0.0, 1.0 ) * clamp( HAIR_FAR_LEVEL - opacLod, 0.0, 1.0 );
+#ifndef SC_SOLID
+diffuseColor.a = 1.0 - ( 1.0 - diffuseColor.a ) * ( 1.0 - between );
+#endif
 #endif`
 			)
 			.replace(
@@ -1212,7 +1240,7 @@ float roughnessFactor = hairRough;`
 		const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 1, side: THREE.DoubleSide, alphaMap, ...params });
 		m.userData.noShadow = true;
 		// WebGL keeps the last default set, and a decal's is white.
-		Object.assign(m, { defaultAttributeValues: { scColor: [0, 1, 1, 1] } });
+		Object.assign(m, { defaultAttributeValues: { scColor: [0, 1, 1, 1], scAlong: [0, 0, 0] } });
 		m.onBeforeCompile = compile;
 		m.customProgramCacheKey = () => `hair-${coat}-${!!idMap}`;
 		return m;
@@ -1224,6 +1252,7 @@ float roughnessFactor = hairRough;`
 		return m;
 	}
 	const solid = layer({ alphaTest: 0.6, alphaToCoverage: true });
+	solid.defines = { ...solid.defines, SC_SOLID: '' };
 	softEdges.set(solid, layer({ alphaTest: 0.02, transparent: true, depthWrite: false }));
 	return solid;
 }

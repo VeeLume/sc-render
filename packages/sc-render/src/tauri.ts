@@ -77,15 +77,15 @@ export function tauriSource(install?: string): RenderSource {
 		async texture(path: string, kind: DecodeKind, max: number): Promise<TextureData> {
 			const buf = await fetchBytes(url('texture', { path, kind, max, ...from }));
 			const view = new DataView(buf);
-			const [width, height, srgb, count] = [0, 4, 8, 12].map((o) => view.getUint32(o, true));
+			const [width, height, srgb, count, skipped] = [0, 4, 8, 12, 16].map((o) => view.getUint32(o, true));
 			const levels: Uint8Array[] = [];
-			let offset = 16;
+			let offset = 20;
 			for (let i = 0; i < count; i++) {
 				const len = Math.max(1, width >> i) * Math.max(1, height >> i) * 4;
 				levels.push(new Uint8Array(buf, offset, len));
 				offset += len;
 			}
-			return { width, height, srgb: srgb !== 0, levels };
+			return { width, height, srgb: srgb !== 0, skipped, levels };
 		},
 		async holo(root: ScenePart, request?: Partial<HoloRequest>) {
 			const info = await invoke<HoloInfo>('plugin:sc-render|load_holo', { root, request: request ?? null, shared: !!webview, ...from });

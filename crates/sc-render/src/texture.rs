@@ -39,6 +39,9 @@ pub struct Rgba {
     /// The engine reads it as sRGB ([`sc_extract::Texture::is_srgb`]); only
     /// ever set for [`TextureKind::Color`].
     pub srgb: bool,
+    /// How many of the file's largest levels `max_size` left out. The game's
+    /// shaders count levels from the file's own largest.
+    pub skipped: u32,
 }
 
 /// One mip level, RGBA8.
@@ -50,8 +53,11 @@ pub struct Mip {
 
 pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) -> Result<Rgba> {
     let mut levels = decode_chain(&t.dds, max_size)?;
+    let full = Dds::read(&t.dds[..])
+        .map_err(|e| Error::Decode(e.to_string()))?
+        .get_width();
     match kind {
-        TextureKind::Color => return Ok(rgba(levels, t.is_srgb())),
+        TextureKind::Color => return Ok(rgba(levels, t.is_srgb(), full)),
         TextureKind::Normal => {
             swap_xy(&mut levels);
             for px in levels
@@ -99,7 +105,7 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
             }
         }
     }
-    Ok(rgba(levels, false))
+    Ok(rgba(levels, false, full))
 }
 
 /// The game stores a normal map's Y in red and its X in green, in every
@@ -113,7 +119,8 @@ fn swap_xy(levels: &mut [Mip]) {
     }
 }
 
-fn rgba(levels: Vec<Mip>, srgb: bool) -> Rgba {
+/// `full`: the width of the file's largest level.
+fn rgba(levels: Vec<Mip>, srgb: bool, full: u32) -> Rgba {
     let mut levels = levels.into_iter();
     let top = levels.next().expect("a decoded chain has a level");
     Rgba {
@@ -122,6 +129,7 @@ fn rgba(levels: Vec<Mip>, srgb: bool) -> Rgba {
         data: top.data,
         mips: levels.collect(),
         srgb,
+        skipped: (full / top.width).max(1).ilog2(),
     }
 }
 
@@ -259,5 +267,16 @@ mod tests {
         }];
         swap_xy(&mut levels);
         assert_eq!(levels[0].data, [200, 10, 30, 40]);
+    }
+
+    #[test]
+    fn a_smaller_copy_knows_the_levels_it_left_out() {
+        let level = |size: u32| Mip {
+            width: size,
+            height: size,
+            data: vec![0; (size * size * 4) as usize],
+        };
+        assert_eq!(rgba(vec![level(4)], false, 16).skipped, 2);
+        assert_eq!(rgba(vec![level(4)], false, 4).skipped, 0);
     }
 }

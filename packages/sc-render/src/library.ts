@@ -11,6 +11,8 @@ export interface TextureData {
 	height: number;
 	/** The engine reads the texture as sRGB. */
 	srgb: boolean;
+	/** How many of the file's largest levels are left out. */
+	skipped: number;
 	levels: Uint8Array[];
 }
 
@@ -159,6 +161,7 @@ export class Library {
 					tex.minFilter = THREE.LinearMipmapLinearFilter;
 					tex.generateMipmaps = false;
 					tex.anisotropy = 8;
+					tex.userData.skipped = t.skipped;
 					tex.colorSpace = t.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
 					tex.needsUpdate = true;
 					return tex;

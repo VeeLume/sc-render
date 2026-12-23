@@ -20,8 +20,8 @@
 //!   with `load_model` (`…@level` for a `level` above 0); one fetch per load,
 //!   then the plugin lets go of it.
 //! - `scr://localhost/texture?path=…&kind=color|normal|gloss|normal_gloss&max=1024`:
-//!   header (width, height, sRGB flag, level count as `u32` LE), then every
-//!   level's RGBA8, largest first, each half the one before.
+//!   header (width, height, sRGB flag, level count, levels left out for `max`
+//!   as `u32` LE), then every level's RGBA8, largest first, each half the one before.
 //! - `scr://localhost/hue_lut`: header (width, height, depth as `u32` LE),
 //!   then RGBA8.
 //! - `scr://localhost/surroundings?path=…&file=…`: a `SurroundingsRef`'s
@@ -620,11 +620,12 @@ fn serve(state: &RenderState, request: &Request<Vec<u8>>) -> Result<Vec<u8>, Str
                 .texture(path, kind, max)
                 .map_err(|e| e.to_string())?;
             let len = t.data.len() + t.mips.iter().map(|m| m.data.len()).sum::<usize>();
-            let mut out = Vec::with_capacity(16 + len);
+            let mut out = Vec::with_capacity(20 + len);
             out.extend(t.width.to_le_bytes());
             out.extend(t.height.to_le_bytes());
             out.extend(u32::from(t.srgb).to_le_bytes());
             out.extend((1 + t.mips.len() as u32).to_le_bytes());
+            out.extend(t.skipped.to_le_bytes());
             out.extend_from_slice(&t.data);
             for m in &t.mips {
                 out.extend_from_slice(&m.data);

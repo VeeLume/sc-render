@@ -66,8 +66,8 @@ Nothing here may ship game data: every asset is read from the local install at r
   face's `.dna` (`lab-catalog/src/{look,face}.rs`, StarBreaker's crates) into values under the
   shaders' own names and an offset per vertex; `face.ts` makes hair and brows follow the head.
   Values go only to the submaterials the game's customizer edits (`PartLook.submaterials`). Skin
-  scatter (`SKIN_LIGHT_GLSL`), the eyelids' shade and hair's self-shadow are fits, checked against
-  screenshots; the rest is the game's.
+  scatter (`SKIN_LIGHT_GLSL`), the eyelids' shade, hair's self-shadow and its density up close
+  (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's.
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure
