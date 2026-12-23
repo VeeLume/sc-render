@@ -12,7 +12,9 @@ use sc_extract::{
 };
 use sc_items::{Item, Items};
 use sc_items_visuals::{Attached, Garments, InventoryView, Palettes, Scene, Visual, Visuals};
-use sc_render::{Assets, Fallback, Mannequin, Pose, SceneItem, ShipScene, mannequin_scene};
+use sc_render::{
+    Assets, Fallback, Outfit, Pose, SceneItem, ShipScene, character_scene, mannequin_scene,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ships::{
@@ -94,6 +96,16 @@ pub struct ChildSpec {
     pub guid: String,
     /// `None`: the item's own default loadout.
     pub children: Option<Vec<ChildSpec>>,
+}
+
+/// Someone with a set of items tried on.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TryOn {
+    pub scene: SceneItem,
+    /// The items asked for that are not worn: taken off by a later one, or
+    /// without a place.
+    pub left_out: Vec<String>,
 }
 
 /// One item of an inventory dump, resolved.
@@ -342,36 +354,49 @@ impl Catalog {
         Ok(self.cell(&scene, item, visual, self.label(&guid)))
     }
 
-    /// A shop mannequin wearing `worn` (item GUIDs, in any order). What does
-    /// not fit is named in the notes.
-    pub fn mannequin(&self, assets: &Assets, body: Body, worn: &[String]) -> Result<SceneItem> {
+    /// `worn` (item GUIDs, in the order they are put on) tried on: by
+    /// `character`, an actor with what is attached to it, else by a shop
+    /// mannequin.
+    pub fn try_on(
+        &self,
+        assets: &Assets,
+        body: Body,
+        character: Option<&ChildSpec>,
+        worn: &[String],
+    ) -> Result<TryOn> {
         let worn = worn
             .iter()
             .map(|g| parse_guid(g))
             .collect::<Result<Vec<_>>>()?;
-        let missing = || Error::Catalog("the game data has no mannequin".into());
-        let Mannequin { scene, left_out } = mannequin_scene(
-            &self.visuals,
-            &self.palettes,
-            &self.items,
-            body.into(),
-            &worn,
-            |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
-        )
-        .ok_or_else(missing)?;
+        let (v, p, i) = (&self.visuals, &self.palettes, &self.items);
+        let read_cdf = |path: &str| {
+            CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string())
+        };
+        let (outfit, label) = match character {
+            None => (
+                mannequin_scene(v, p, i, body.into(), &worn, read_cdf),
+                "Mannequin",
+            ),
+            Some(c) => {
+                let actor = Attached {
+                    port: String::new(),
+                    item: parse_guid(&c.guid)?,
+                    children: c.children.as_deref().map(attached),
+                };
+                (
+                    character_scene(v, p, i, body.into(), actor, &worn, read_cdf),
+                    "Character",
+                )
+            }
+        };
+        let missing = || Error::Catalog(format!("{label}: not in the game data"));
+        let Outfit { scene, left_out } = outfit.ok_or_else(missing)?;
         let actor = scene.root.item.ok_or_else(missing)?;
-        let (item, visual) = self
-            .items
-            .get(&actor)
-            .zip(self.visuals.get(&actor))
-            .ok_or_else(missing)?;
-        let mut cell = self.cell(&scene, item, visual, "Mannequin".into());
-        cell.notes.extend(
-            left_out
-                .iter()
-                .map(|g| format!("{}: no place for it on the mannequin", self.label(g))),
-        );
-        Ok(cell)
+        let (item, visual) = i.get(&actor).zip(v.get(&actor)).ok_or_else(missing)?;
+        Ok(TryOn {
+            scene: self.cell(&scene, item, visual, label.into()),
+            left_out: left_out.iter().map(Guid::to_string).collect(),
+        })
     }
 
     fn cell(&self, scene: &Scene, item: &Item, visual: &Visual, label: String) -> SceneItem {

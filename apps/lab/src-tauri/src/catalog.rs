@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lab_catalog::{
     Body, Catalog, ChildSpec, ExposureDirection, HangarShip, InventoryNode, ItemSummary,
-    ShipSummary, ShotResult, ShotSpec, WeaponSummary,
+    ShipSummary, ShotResult, ShotSpec, TryOn, WeaponSummary,
 };
 use sc_render::{Location, SceneItem};
 use tauri::{AppHandle, Manager};
@@ -88,19 +88,21 @@ pub async fn item_scene(
     .await
 }
 
-/// A shop mannequin wearing `worn` (item GUIDs, in any order).
+/// `worn` (item GUIDs, in the order they are put on) tried on by `character`
+/// (an actor with what is attached to it), else by a shop mannequin.
 #[tauri::command]
 #[specta::specta]
-pub async fn mannequin_scene(
+pub async fn try_on(
     app: AppHandle,
     body: Body,
+    character: Option<ChildSpec>,
     worn: Vec<String>,
-) -> Result<SceneItem, String> {
+) -> Result<TryOn, String> {
     blocking(move || {
         let catalog = wait(&app)?;
         let assets = app.sc_render().assets()?;
         catalog
-            .mannequin(&assets, body, &worn)
+            .try_on(&assets, body, character.as_ref(), &worn)
             .map_err(|e| e.to_string())
     })
     .await

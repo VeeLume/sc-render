@@ -76,11 +76,12 @@ async itemScene(guid: string, children: ChildSpec[] | null, body: Body | null) :
 }
 },
 /**
- * A shop mannequin wearing `worn` (item GUIDs, in any order).
+ * `worn` (item GUIDs, in the order they are put on) tried on by `character`
+ * (an actor with what is attached to it), else by a shop mannequin.
  */
-async mannequinScene(body: Body, worn: string[]) : Promise<Result<SceneItem, string>> {
+async tryOn(body: Body, character: ChildSpec | null, worn: string[]) : Promise<Result<TryOn, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("mannequin_scene", { body, worn }) };
+    return { status: "ok", data: await TAURI_INVOKE("try_on", { body, character, worn }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -611,6 +612,15 @@ intensity: number;
  * The room it shows; `None` in space.
  */
 room: Room | null }
+/**
+ * Someone with a set of items tried on.
+ */
+export type TryOn = { scene: SceneItem; 
+/**
+ * The items asked for that are not worn: taken off by a later one, or
+ * without a place.
+ */
+left_out: string[] }
 /**
  * A gun in the weapon list.
  */

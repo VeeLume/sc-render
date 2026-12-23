@@ -1,10 +1,10 @@
-//! A shop mannequin wearing a set of items. The figure is the game's own: the
-//! player's skeleton, a body and head in the mannequin material, and a plain
-//! grey undersuit for armor worn without one.
+//! Trying items on: a shop mannequin ([`mannequin_scene`]) or a character
+//! ([`character_scene`]) wearing a set of items. The mannequin is the game's
+//! own: the player's skeleton, a body and head in the mannequin material.
 //!
-//! [`mannequin_scene`] takes the worn items as a flat list and finds each its
-//! place by item type, the way the game's ports accept them: clothing on the
-//! body, armor on the undersuit, a backpack on the chest armor.
+//! The worn items come as a flat list; each finds its place by item type, the
+//! way the game's ports accept them: clothing on the body, armor on the
+//! undersuit, a backpack on the chest armor.
 
 use sc_extract::{CharacterDefinition, Guid, RecordCollection};
 use sc_items::Items;
@@ -70,20 +70,42 @@ const NEEDS_UNDERSUIT: [&str; 4] = [
     "Char_Armor_Helmet",
 ];
 
-/// A dressed mannequin.
+/// The clothes an undersuit rules out, and that rule it out. Hats and eyewear
+/// go with either.
+///
+/// This is how the game behaves; no attribute says it. `HiddenParts` comes
+/// closest, but only a quarter of the undersuits name the legs, feet and hands
+/// there, none the torso, and no garment names the undersuit (LIVE 4.10).
+const BODY_CLOTHES: [&str; 6] = [
+    "Char_Clothing_Torso_0",
+    "Char_Clothing_Torso_1",
+    "Char_Clothing_Torso_2",
+    "Char_Clothing_Legs",
+    "Char_Clothing_Feet",
+    "Char_Clothing_Hands",
+];
+
+/// One at a time: a hat pokes through a helmet. Our choice, the data does not
+/// say.
+const HEADGEAR: [&str; 2] = ["Char_Armor_Helmet", "Char_Clothing_Hat"];
+
+/// Someone wearing a set of items.
 #[derive(Debug, Clone)]
-pub struct Mannequin {
+pub struct Outfit {
     /// For [`SceneItem::new`](crate::SceneItem::new) with the actor's own item
     /// and visual (`root.item`), then [`SceneItem::dress`](crate::SceneItem::dress).
     pub scene: Scene,
-    /// Worn items that found no place: not something to wear, a slot already
-    /// taken, or an undersuit without a port for the piece.
+    /// Items not worn: not something to wear, replaced by a later one, or
+    /// without a place (a backpack needs chest armor that takes one).
     pub left_out: Vec<Guid>,
 }
 
-/// The mannequin for `body` wearing `worn`, each with its default loadout.
-/// Armor without an undersuit among `worn` gets the plain grey one. `None`
-/// when the game data has no such mannequin.
+/// The mannequin for `body` wearing `worn`, each item with its default loadout.
+///
+/// `worn` is in the order things are put on: a later item replaces an earlier
+/// one in its slot, armor takes off clothes and clothes take off armor. Armor
+/// without an undersuit among `worn` gets a plain grey one. `None` when the
+/// game data has no such mannequin.
 pub fn mannequin_scene(
     visuals: &Visuals,
     palettes: &Palettes,
@@ -91,7 +113,7 @@ pub fn mannequin_scene(
     body: Body,
     worn: &[Guid],
     read_cdf: impl FnMut(&str) -> Result<CharacterDefinition, String>,
-) -> Option<Mannequin> {
+) -> Option<Outfit> {
     let figure = match body {
         Body::Female => FEMALE,
         Body::Male => MALE,
@@ -106,23 +128,45 @@ pub fn mannequin_scene(
             children: Some(Vec::new()),
         }]),
     };
-    let mut figure_body = Attached {
-        port: "Body_ItemPort".into(),
-        item: id(figure.body)?,
-        children: Some(vec![head]),
+    let actor = Attached {
+        port: String::new(),
+        item: id(figure.actor)?,
+        children: Some(vec![Attached {
+            port: "Body_ItemPort".into(),
+            item: id(figure.body)?,
+            children: Some(vec![head]),
+        }]),
     };
-    let left_out = put_on(&mut figure_body, worn, id(UNDERSUIT)?, &(visuals, items));
-    let mut scene = visuals.scene(
+    let mut outfit = character_scene(visuals, palettes, items, body, actor, worn, read_cdf)?;
+    for a in &mut outfit.scene.root.attachments {
+        paint(&mut a.part, visuals, body, &[id(figure.head)?, id(EYES)?]);
+    }
+    Some(outfit)
+}
+
+/// A character wearing `worn` (see [`mannequin_scene`]) instead of what it has
+/// on. `character` is the actor with its body, head, hair and so on attached;
+/// its own clothes and armor, with all that hangs on them, are taken off.
+pub fn character_scene(
+    visuals: &Visuals,
+    palettes: &Palettes,
+    items: &Items,
+    body: Body,
+    mut character: Attached,
+    worn: &[Guid],
+    read_cdf: impl FnMut(&str) -> Result<CharacterDefinition, String>,
+) -> Option<Outfit> {
+    let wardrobe = (visuals, items);
+    take_off(&mut character, &wardrobe);
+    let left_out = put_on(&mut character, worn, UNDERSUIT.parse().ok()?, &wardrobe);
+    let scene = visuals.scene(
         palettes,
-        &id(figure.actor)?,
-        Some(&[figure_body]),
+        &character.item,
+        character.children.as_deref(),
         body,
         read_cdf,
     )?;
-    for a in &mut scene.root.attachments {
-        paint(&mut a.part, visuals, body, &[id(figure.head)?, id(EYES)?]);
-    }
-    Some(Mannequin { scene, left_out })
+    Some(Outfit { scene, left_out })
 }
 
 /// Give the body, and those of `also` hanging on it, the mannequin material.
@@ -184,7 +228,33 @@ impl Wardrobe for (&Visuals, &Items) {
     }
 }
 
-/// Hang `worn` on `body` and on each other; returns what found no place.
+/// The ports that take items of type `kind`, and its place in the dressing order.
+fn slot(kind: Option<&str>) -> Option<(usize, &'static [&'static str])> {
+    let i = SLOTS.iter().position(|(k, _)| Some(*k) == kind)?;
+    Some((i, SLOTS[i].1))
+}
+
+/// Whether two items cannot be worn together.
+fn exclude(a: &str, b: &str) -> bool {
+    let suit = |k| k == SLOTS[0].0 || NEEDS_UNDERSUIT.contains(&k);
+    let clothes = |k| BODY_CLOTHES.contains(&k);
+    slot(Some(a)).map(|s| s.1) == slot(Some(b)).map(|s| s.1)
+        || (suit(a) && clothes(b))
+        || (clothes(a) && suit(b))
+        || (HEADGEAR.contains(&a) && HEADGEAR.contains(&b))
+}
+
+/// Remove every wearable from `on`, with what hangs on it.
+fn take_off(on: &mut Attached, wardrobe: &impl Wardrobe) {
+    if let Some(children) = &mut on.children {
+        children.retain(|c| slot(wardrobe.kind(&c.item)).is_none());
+        for c in children {
+            take_off(c, wardrobe);
+        }
+    }
+}
+
+/// Hang `worn` on `body` and on each other; returns what is not worn.
 /// `undersuit` is worn when something needs one and `worn` has none.
 fn put_on(
     body: &mut Attached,
@@ -193,22 +263,30 @@ fn put_on(
     wardrobe: &impl Wardrobe,
 ) -> Vec<Guid> {
     let kind = |g: &Guid| wardrobe.kind(g).unwrap_or_default();
-    let mut order = worn.to_vec();
+    let mut left_out = Vec::new();
+    let mut order: Vec<Guid> = Vec::new();
+    // The last one put on stays.
+    for item in worn.iter().rev() {
+        let wearable = slot(wardrobe.kind(item)).is_some();
+        if wearable && !order.iter().any(|o| exclude(kind(o), kind(item))) {
+            order.push(*item);
+        } else {
+            left_out.push(*item);
+        }
+    }
     if order.iter().any(|g| NEEDS_UNDERSUIT.contains(&kind(g)))
         && !order.iter().any(|g| kind(g) == SLOTS[0].0)
     {
-        order.insert(0, undersuit);
+        order.push(undersuit);
     }
-    let rank = |g: &Guid| SLOTS.iter().position(|(k, _)| *k == kind(g));
-    // Stable: of two items for one slot, the first keeps it.
-    order.sort_by_key(|g| rank(g).unwrap_or(SLOTS.len()));
-    order
-        .into_iter()
-        .filter(|item| {
-            let ports = rank(item).map_or(&[][..], |r| SLOTS[r].1);
-            !ports.iter().any(|port| hang(body, port, item, wardrobe))
-        })
-        .collect()
+    order.sort_by_key(|g| slot(wardrobe.kind(g)).map(|s| s.0));
+    for item in order {
+        let ports = slot(wardrobe.kind(&item)).map_or(&[][..], |s| s.1);
+        if !ports.iter().any(|port| hang(body, port, &item, wardrobe)) {
+            left_out.push(item);
+        }
+    }
+    left_out
 }
 
 /// Attach `item` at the first free `port` on `on` or anything it carries.
@@ -241,6 +319,8 @@ mod tests {
     const SHIRT_2: u8 = 7;
     const GUN: u8 = 8;
     const PEN: u8 = 9;
+    const HAT: u8 = 10;
+    const HELMET: u8 = 11;
 
     fn guid(n: u8) -> Guid {
         format!("00000000-0000-0000-0000-0000000000{n:02x}")
@@ -260,6 +340,8 @@ mod tests {
                 (SHIRT, "Char_Clothing_Torso_0"),
                 (SHIRT_2, "Char_Clothing_Torso_0"),
                 (GUN, "WeaponPersonal"),
+                (HAT, "Char_Clothing_Hat"),
+                (HELMET, "Char_Armor_Helmet"),
             ];
             kinds.iter().find(|(n, _)| guid(*n) == *item).map(|k| k.1)
         }
@@ -268,8 +350,10 @@ mod tests {
             let ports = [
                 (BODY, "Armor_Undersuit"),
                 (BODY, "Clothing_Torso_0"),
+                (BODY, "Hat_ItemPort"),
                 (GREY, "Armor_Torso"),
                 (SUIT, "Armor_Torso"),
+                (SUIT, "Armor_Helmet"),
                 (CORE, "backpack"),
             ];
             ports.iter().any(|(n, p)| guid(*n) == *item && *p == port)
@@ -290,7 +374,7 @@ mod tests {
     /// The tree as `item(children)`, and what was left out.
     fn dressed(worn: &[u8]) -> (String, Vec<Guid>) {
         fn show(a: &Attached) -> String {
-            let n = (1..=9).find(|n| guid(*n) == a.item).expect("known");
+            let n = (1..=HELMET).find(|n| guid(*n) == a.item).expect("known");
             let on: Vec<String> = a.children.iter().flatten().map(show).collect();
             if on.is_empty() {
                 n.to_string()
@@ -321,9 +405,59 @@ mod tests {
     }
 
     #[test]
+    fn the_last_one_put_on_stays() {
+        assert_eq!(
+            dressed(&[SHIRT, SHIRT_2]),
+            ("1(7)".into(), vec![guid(SHIRT)])
+        );
+        // Undersuit and clothes rule each other out; a hat goes with either,
+        // but not with a helmet.
+        // The suit's own loadout stays unlisted, which means the default one.
+        assert_eq!(
+            dressed(&[HAT, SHIRT, SUIT]),
+            ("1(3 10)".into(), vec![guid(SHIRT)])
+        );
+        assert_eq!(
+            dressed(&[HAT, SUIT, CORE, PACK, SHIRT]),
+            ("1(6 10)".into(), vec![guid(CORE), guid(SUIT), guid(PACK)])
+        );
+        assert_eq!(
+            dressed(&[SUIT, HAT, HELMET]),
+            ("1(3(9 11))".into(), vec![guid(HAT)])
+        );
+        // Armor takes the clothes off even before it has an undersuit.
+        assert_eq!(
+            dressed(&[SHIRT, CORE]),
+            ("1(2(4))".into(), vec![guid(SHIRT)])
+        );
+    }
+
+    #[test]
     fn what_does_not_fit_is_reported() {
-        let (tree, left_out) = dressed(&[SHIRT, SHIRT_2, GUN, PACK]);
-        assert_eq!(tree, "1(6)");
-        assert_eq!(left_out, [guid(PACK), guid(SHIRT_2), guid(GUN)]);
+        assert_eq!(
+            dressed(&[SHIRT, GUN, PACK]),
+            ("1(6)".into(), vec![guid(GUN), guid(PACK)])
+        );
+    }
+
+    #[test]
+    fn a_character_loses_only_what_it_wears() {
+        let on = |n, children| Attached {
+            port: String::new(),
+            item: guid(n),
+            children: Some(children),
+        };
+        let mut body = on(
+            BODY,
+            vec![
+                on(SUIT, vec![on(CORE, vec![])]),
+                on(PEN, vec![on(HAT, vec![])]),
+            ],
+        );
+        take_off(&mut body, &Fake);
+        let left = body.children.expect("children");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].item, guid(PEN));
+        assert!(left[0].children.as_ref().is_some_and(Vec::is_empty));
     }
 }

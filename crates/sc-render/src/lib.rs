@@ -10,16 +10,16 @@
 
 mod holo;
 mod location;
-mod mannequin;
 mod model;
+mod outfit;
 mod scene;
 mod ship;
 mod texture;
 
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};
 pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
-pub use mannequin::{Mannequin, mannequin_scene};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
+pub use outfit::{Outfit, character_scene, mannequin_scene};
 pub use scene::{
     Fallback, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, ScenePaletteDecal,
     ScenePaletteEntry, ScenePart, ScenePiece,
