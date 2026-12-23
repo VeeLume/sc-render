@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 
 use sc_render::{
     Assets, BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart,
-    TextureKind,
+    wire,
 };
 use tauri::http::{Request, Response, StatusCode};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -589,95 +589,16 @@ fn protocol<R: Runtime>(
 
 fn serve(state: &RenderState, request: &Request<Vec<u8>>) -> Result<Vec<u8>, String> {
     let uri = request.uri();
-    let query: HashMap<String, String> = uri
-        .query()
-        .unwrap_or_default()
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| {
-            (
-                k.to_string(),
-                urlencoding::decode(v)
-                    .map(|s| s.into_owned())
-                    .unwrap_or_default(),
-            )
-        })
-        .collect();
+    let query = wire::query(uri.query().unwrap_or_default());
     let install = query.get("install").map(String::as_str);
-    if uri.path() == "/hue_lut" {
-        let v = state
-            .requested(install)?
-            .hue_lut()
-            .map_err(|e| e.to_string())?;
-        let mut out = Vec::with_capacity(12 + v.data.len());
-        for n in [v.width, v.height, v.depth] {
-            out.extend(n.to_le_bytes());
-        }
-        out.extend_from_slice(&v.data);
-        return Ok(out);
-    }
-    let path = query.get("path").ok_or("missing path")?;
-    match uri.path() {
-        "/surroundings" => {
-            let file = query.get("file").ok_or("missing file")?;
-            let s = state
-                .requested(install)?
-                .surroundings(path, file)
-                .map_err(|e| e.to_string())?;
-            let mut out = Vec::with_capacity(8 + s.data.len());
-            out.extend(s.width.to_le_bytes());
-            out.extend(s.height.to_le_bytes());
-            out.extend_from_slice(&s.data);
-            Ok(out)
-        }
-        "/motion" => {
-            let skeleton = query.get("skeleton").ok_or("missing skeleton")?;
-            let m = state
-                .requested(install)?
-                .motion(skeleton, path, query.get("over").map(String::as_str))
-                .map_err(|e| e.to_string())?;
-            let mut out = Vec::with_capacity(12 + m.data.len() * 4);
-            for n in [m.fps, m.frames, m.bones] {
-                out.extend(n.to_le_bytes());
-            }
-            for v in &m.data {
-                out.extend(v.to_le_bytes());
-            }
-            Ok(out)
-        }
-        "/model" => state
+    let route = uri.path().trim_start_matches('/');
+    if route == "model" {
+        let path = query.get("path").ok_or("missing path")?;
+        return state
             .take_buffer(&buffer_key(install, path))
-            .ok_or_else(|| format!("model not loaded: {path}")),
-        "/texture" => {
-            let kind = match query.get("kind").map(String::as_str) {
-                Some("normal") => TextureKind::Normal,
-                Some("gloss") => TextureKind::Gloss,
-                Some("normal_gloss") => TextureKind::NormalGloss,
-                _ => TextureKind::Color,
-            };
-            let max = query
-                .get("max")
-                .and_then(|m| m.parse().ok())
-                .unwrap_or(1024);
-            let t = state
-                .requested(install)?
-                .texture(path, kind, max)
-                .map_err(|e| e.to_string())?;
-            let len = t.data.len() + t.mips.iter().map(|m| m.data.len()).sum::<usize>();
-            let mut out = Vec::with_capacity(20 + len);
-            out.extend(t.width.to_le_bytes());
-            out.extend(t.height.to_le_bytes());
-            out.extend(u32::from(t.srgb).to_le_bytes());
-            out.extend((1 + t.mips.len() as u32).to_le_bytes());
-            out.extend(t.skipped.to_le_bytes());
-            out.extend_from_slice(&t.data);
-            for m in &t.mips {
-                out.extend_from_slice(&m.data);
-            }
-            Ok(out)
-        }
-        other => Err(format!("unknown route {other}")),
+            .ok_or_else(|| format!("model not loaded: {path}"));
     }
+    wire::answer(&*state.requested(install)?, route, &query)
 }
 
 #[cfg(test)]

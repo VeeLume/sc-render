@@ -69,6 +69,17 @@ export interface StagePlace {
 	male: StageSpot;
 }
 
+/** A camera in a stage's own coordinates (metres, +Z up), as the game's are given. */
+export interface StageCamera {
+	pos: Vec3;
+	/** Degrees; 0 looks along +Y, more to the left. */
+	yaw: number;
+	/** Degrees up. */
+	pitch: number;
+	/** Vertical field of view, degrees. */
+	fov: number;
+}
+
 export interface Stage {
 	name: string;
 	/** Read from the game's files, besides the pieces and lamps given here. */
@@ -429,6 +440,22 @@ export class StageRoom {
 	/** Draw `scene` to the canvas, with the shine around what is bright. */
 	draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
 		this.film.draw(renderer, this.stage.bloom, (target) => this.render(renderer, scene, camera, target));
+	}
+
+	/** A camera at `o` with the picture's shape and range of `own`. */
+	camera(o: StageCamera, own: THREE.PerspectiveCamera): THREE.PerspectiveCamera {
+		this.root.updateMatrixWorld();
+		const place = this.place3d.matrixWorld;
+		const [yaw, pitch] = [o.yaw, o.pitch].map(THREE.MathUtils.degToRad);
+		const at = new THREE.Vector3(...o.pos);
+		const ahead = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch));
+		const to = ahead.add(at).applyMatrix4(place);
+		const camera = new THREE.PerspectiveCamera(o.fov, own.aspect, own.near, own.far);
+		camera.position.copy(at.applyMatrix4(place));
+		camera.up.set(0, 0, 1).transformDirection(place);
+		camera.lookAt(to);
+		camera.updateMatrixWorld();
+		return camera;
 	}
 
 	/** The game's exposure for the picture its own 16:9 camera would take of `scene`. */

@@ -17,6 +17,7 @@ mod outfit;
 mod scene;
 mod ship;
 mod texture;
+pub mod wire;
 
 pub use container::{ContainerLamp, ContainerScene, PlacedPiece};
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};

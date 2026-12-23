@@ -1,0 +1,8 @@
+[
+	{"figure": "mannequin", "worn": ["srvl_combat_medium_core_03_01_01"], "size": [600, 800]},
+	{"figure": "mannequin", "stage": "Dark bay", "worn": ["srvl_combat_medium_core_03_01_01"], "size": [1280, 720]},
+	{"figure": "character", "size": [600, 800]},
+	{"figure": "character", "stage": "Character creator", "size": [1280, 720]},
+	{"figure": "character", "stage": "Dark bay", "size": [1280, 720]},
+	{"name": "turned while idling", "figure": "character", "stage": "Dark bay", "size": [1280, 720], "turn": 35, "zoom": 3.2, "pan": [0, 0.24], "motion": "idle", "time": 2.5}
+]

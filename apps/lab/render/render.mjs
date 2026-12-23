@@ -1,0 +1,225 @@
+// Pictures of the renderer without the lab and without a window.
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { Browser } from './browser.mjs';
+
+const USAGE = `render.mjs shot '<case>' <out.png>        one picture; the case as JSON, see "Case" in page/main.ts
+render.mjs run <cases> [<folder>]        every case of cases/<cases>.json or of a file
+render.mjs check [<folder>]              made-up spheres, one per kind of material: no game needed
+render.mjs script <file.mjs> [...]       its default export gets { run, send, logs, args }; run(fn, ...) runs in the page
+
+--against <commit or folder>             run, check: compare with that commit's renderer, or with pictures made before
+--tolerance <n>                          how far apart of 255 still counts as equal (2)
+--browser edge|chrome|webview2|<path>    (edge)
+--angle d3d11|swiftshader                swiftshader draws without a graphics card (d3d11)
+
+A commit's scenes come from this tree's Rust code: to compare that, make the pictures before the change.`;
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '../../..');
+const PACKAGE = join(REPO, 'packages/sc-render');
+/** Ignored by git: what is drawn is the game's. */
+const WORK = join(REPO, 'target/render');
+const PAGES = join(WORK, 'pages');
+
+const args = process.argv.slice(2);
+function option(name, fallback) {
+	const i = args.indexOf(`--${name}`);
+	return i < 0 ? fallback : args.splice(i, 2)[1];
+}
+const against = option('against');
+const tolerance = Number(option('tolerance', 2));
+const browserName = option('browser', 'edge');
+const angle = option('angle', 'd3d11');
+const [verb, ...rest] = args;
+
+/** The page with the package's source of `commit`, or of the working tree. */
+async function bundle(commit) {
+	const id = commit ? git('rev-parse', '--short', `${commit}^{commit}`).trim() : `work-${process.pid}`;
+	const out = join(PAGES, id);
+	mkdirSync(out, { recursive: true });
+	let source = join(PACKAGE, 'src');
+	if (commit) {
+		source = join(out, 'src');
+		if (!existsSync(source)) {
+			git('archive', '--format=tar', '-o', join(out, 'src.tar'), `${id}:packages/sc-render`, 'src');
+			execFileSync('tar', ['-xf', 'src.tar'], { cwd: out });
+		}
+		if (!readFileSync(join(source, 'cell.ts'), 'utf8').includes('setView(')) throw new Error(`${id} is too old: its views cannot be held still`);
+	}
+	await build({
+		entryPoints: [join(HERE, 'page/main.ts')],
+		outfile: join(out, 'main.js'),
+		bundle: true,
+		format: 'iife',
+		target: 'es2022',
+		sourcemap: 'inline',
+		logLevel: 'error',
+		nodePaths: [join(PACKAGE, 'node_modules')],
+		plugins: [{ name: 'package', setup: (b) => b.onResolve({ filter: /^@veelume\/sc-render$/ }, () => ({ path: join(source, 'index.ts') })) }]
+	});
+	writeFileSync(join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><style>body { margin: 0 }</style><body><script src="main.js"></script>');
+	return id;
+}
+
+function git(...a) {
+	return execFileSync('git', ['-C', REPO, ...a], { encoding: 'utf8' });
+}
+
+/** Runs from a copy, so that Rust code can be built again while pictures are drawn. */
+function copyOf(executable) {
+	const copies = join(WORK, 'server');
+	const version = String(Math.round(statSync(executable).mtimeMs));
+	const copy = join(copies, version, basename(executable));
+	if (existsSync(copy)) return copy;
+	mkdirSync(dirname(copy), { recursive: true });
+	for (const old of readdirSync(copies)) {
+		if (old === version) continue;
+		try {
+			rmSync(join(copies, old), { recursive: true });
+		} catch {
+			// Another run uses it.
+		}
+	}
+	cpSync(executable, copy, { preserveTimestamps: true });
+	return copy;
+}
+
+/** Build and start `lab-serve`. It ends when its stdin does, however this process goes. */
+async function serve() {
+	const cargo = spawn('cargo', ['build', '-q', '-p', 'lab-serve', '--message-format=json-render-diagnostics'], { cwd: REPO, stdio: ['ignore', 'pipe', 'inherit'] });
+	let built = '';
+	cargo.stdout.on('data', (d) => (built += d));
+	const code = await new Promise((yes, no) => cargo.once('error', no).once('close', yes));
+	if (code) throw new Error('lab-serve does not build');
+	const messages = built.trim().split('\n').map((l) => JSON.parse(l));
+	const { executable } = messages.find((m) => m.executable && m.target.name === 'lab-serve');
+	const child = spawn(copyOf(executable), [PAGES, join(WORK, 'cache')], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+	child.stdin.on('error', () => {});
+	const first = await new Promise((yes, no) => {
+		let text = '';
+		child.once('error', no);
+		child.once('exit', (c) => no(new Error(`lab-serve ended (${c})`)));
+		child.stdout.on('data', (d) => (text += d).includes('\n') && yes(text));
+	});
+	const { port, token } = JSON.parse(first);
+	return { base: `http://127.0.0.1:${port}/${token}/page`, close: () => child.stdin.end() };
+}
+
+const plain = (s) => s.replace(/[^A-Za-z0-9_-]+/g, '_');
+/** Two digits first, so a folder sorts as its case file does. */
+const nameOf = (k, i) => `${String(i + 1).padStart(2, '0')}-${plain(k.name ?? k.item ?? k.inventory ?? k.sphere ?? (k.ship ? `${k.ship}-${k.mode ?? 'holo'}` : `${k.figure}-${k.stage ?? 'cell'}`))}`;
+
+/** Draw every case; one that breaks does not take the others with it. */
+async function draw(page, cases) {
+	const shots = [];
+	for (const k of cases) {
+		const from = page.logs.length;
+		const shot = await page.run((k) => lab.shot(k), k).catch((e) => ({ errors: [e.message.split('\n')[0]] }));
+		for (const l of page.logs.slice(from)) if (l.type === 'error') shot.errors.push(l.text.slice(0, 600));
+		shots.push(shot);
+	}
+	return shots;
+}
+
+function describe({ skipped, size, ms, stats, frame, errors }) {
+	if (skipped) return `skipped: ${skipped}`;
+	const cost = stats && `${size.join('x')}, ${ms} ms, ${stats.draws} draws, ${(stats.triangles / 1e6).toFixed(2)} M triangles, exposure ${stats.exposure.toFixed(3)}`;
+	return [cost, frame && `frame ${frame.median} ms, ${frame.worst} at worst`, ...errors.map((e) => `ERROR ${e}`)].filter(Boolean).join(', ');
+}
+
+const bytes = (png) => Buffer.from(png, 'base64');
+
+async function runCases(browser, page, address, cases, folder) {
+	mkdirSync(folder, { recursive: true });
+	const names = cases.map(nameOf);
+	const pictures = against && existsSync(against) && names.map((n) => join(against, `${n}.png`));
+	const older = against && !pictures && browser.open(await address(against));
+	const [shots, before] = await Promise.all([
+		draw(page, cases),
+		pictures ? pictures.map((f) => (existsSync(f) ? { png: readFileSync(f, 'base64') } : {})) : older ? older.then((p) => draw(p, cases)) : []
+	]);
+	const cells = [];
+	let failed = 0;
+	for (const [i, shot] of shots.entries()) {
+		let verdict = '';
+		let bad = shot.errors?.length > 0;
+		if (shot.png) {
+			writeFileSync(join(folder, `${names[i]}.png`), bytes(shot.png));
+			cells.push({ label: names[i], png: shot.png });
+			const old = before[i]?.png;
+			if (old) {
+				const d = await page.run((a, b, t) => lab.diff(a, b, t), old, shot.png, tolerance);
+				verdict = d.same ? 'same' : `${d.equal ? 'equal' : 'DIFFERS'}: ${d.over} % of pixels by more than ${tolerance}, at most ${d.max}`;
+				if (d.sizes) verdict = `DIFFERS in size: ${d.sizes}`;
+				bad ||= !d.equal;
+				cells.push({ label: 'before', png: old }, { label: 'difference, 8 times', png: d.picture });
+			} else if (against) {
+				verdict = `nothing to compare with${before[i]?.errors ? `: ${before[i].errors[0]}` : ''}`;
+				bad = true;
+				cells.push({ label: 'nothing before' }, { label: '' });
+			}
+		}
+		if (bad) failed++;
+		console.log([names[i].padEnd(42), describe(shot), verdict].filter(Boolean).join('  '));
+	}
+	if (cells.length) writeFileSync(join(folder, 'sheet.png'), bytes(await page.run((c, n) => lab.sheet(c, n), cells, against ? 3 : 5)));
+	writeFileSync(join(folder, 'results.json'), JSON.stringify(shots.map(({ png, ...s }, i) => ({ name: names[i], ...s })), null, '\t'));
+	const drawn = shots.filter((s) => s.png).length;
+	console.log(`${drawn} of ${cases.length} drawn, ${failed} failed: ${join(folder, 'sheet.png')}`);
+	if (failed) process.exitCode = 1;
+}
+
+async function main() {
+	const known = { shot: 2, run: 1, check: 0, script: 1 };
+	if (!(verb in known) || rest.length < known[verb]) {
+		console.log(USAGE);
+		process.exitCode = 2;
+		return;
+	}
+	const started = performance.now();
+	const madeUp = verb === 'check';
+	const [server, id] = await Promise.all([madeUp ? null : serve(), bundle()]);
+	const browser = new Browser({ name: browserName, angle, profiles: join(WORK, 'profiles') });
+	/** Where the page with the renderer of `commit` is. */
+	const address = async (commit) => {
+		const page = `${commit ? await bundle(commit) : id}/index.html`;
+		return madeUp ? `${pathToFileURL(join(PAGES, page)).href}?spheres` : `${server.base}/${page}`;
+	};
+	try {
+		const page = await browser.open(await address());
+		console.log(await page.run(() => lab.graphics()));
+		if (verb === 'script') {
+			const script = await import(pathToFileURL(resolve(rest[0])).href);
+			await script.default({ ...page, args: rest.slice(1) });
+		} else if (verb === 'shot') {
+			const [shot] = await draw(page, [JSON.parse(rest[0])]);
+			console.log(describe(shot));
+			for (const l of shot.log ?? []) console.log(`  ${l}`);
+			if (shot.png) {
+				mkdirSync(dirname(resolve(rest[1])), { recursive: true });
+				writeFileSync(rest[1], bytes(shot.png));
+			}
+			if (!shot.png || shot.errors.length) process.exitCode = 1;
+		} else if (madeUp) {
+			const cases = (await page.run(() => lab.spheres)).map((sphere) => ({ sphere, size: [400, 400] }));
+			await runCases(browser, page, address, cases, resolve(rest[0] ?? join(WORK, 'check')));
+		} else {
+			const file = existsSync(rest[0]) ? rest[0] : join(HERE, 'cases', `${rest[0]}.json`);
+			await runCases(browser, page, address, JSON.parse(readFileSync(file, 'utf8')), resolve(rest[1] ?? join(WORK, basename(file, '.json'))));
+		}
+	} finally {
+		await browser.close();
+		server?.close();
+		rmSync(join(PAGES, id), { recursive: true, force: true });
+	}
+	console.log(`${((performance.now() - started) / 1000).toFixed(1)} s`);
+}
+
+await main().catch((e) => {
+	console.error(e.message);
+	process.exitCode = 1;
+});

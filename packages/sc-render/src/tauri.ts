@@ -1,7 +1,8 @@
 // The Tauri plugin (`tauri-plugin-sc-render`) as a `RenderSource`:
 // descriptions over its commands, heavy bytes over its `scr` URI scheme.
 import { invoke } from '@tauri-apps/api/core';
-import type { DecodeKind, RenderSource, TextureData, VolumeData } from './library';
+import { byteSource } from './decode';
+import type { RenderSource } from './library';
 import type { BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart } from './types';
 
 const base = navigator.userAgent.includes('Windows') ? 'http://scr.localhost' : 'scr://localhost';
@@ -74,45 +75,15 @@ export function tauriSource(install?: string): RenderSource {
 		material: (path) => invoke<MaterialInfo>('plugin:sc-render|load_material', { path, ...from }),
 		container: (path) => invoke<ContainerScene>('plugin:sc-render|load_container', { path, ...from }),
 		pose: (skeleton, clip) => invoke<BoneInfo[]>('plugin:sc-render|load_pose', { skeleton, clip, ...from }),
-		async motion(skeleton, clip, over) {
-			const buf = await fetchBytes(url('motion', { path: clip, skeleton, ...(over ? { over } : {}), ...from }));
-			const view = new DataView(buf);
-			const [fps, frames, bones] = [0, 4, 8].map((o) => view.getUint32(o, true));
-			return { fps, frames, bones, data: new Float32Array(buf, 12) };
-		},
 		shown: () => invoke<boolean>('plugin:sc-render|window_shown'),
 		skeleton: (path) => invoke<BoneInfo[]>('plugin:sc-render|load_skeleton', { path, ...from }),
-		async texture(path: string, kind: DecodeKind, max: number): Promise<TextureData> {
-			const buf = await fetchBytes(url('texture', { path, kind, max, ...from }));
-			const view = new DataView(buf);
-			const [width, height, srgb, count, skipped] = [0, 4, 8, 12, 16].map((o) => view.getUint32(o, true));
-			const levels: Uint8Array[] = [];
-			let offset = 20;
-			for (let i = 0; i < count; i++) {
-				const len = Math.max(1, width >> i) * Math.max(1, height >> i) * 4;
-				levels.push(new Uint8Array(buf, offset, len));
-				offset += len;
-			}
-			return { width, height, srgb: srgb !== 0, skipped, levels };
-		},
 		async holo(root: ScenePart, request?: Partial<HoloRequest>) {
 			const info = await invoke<HoloInfo>('plugin:sc-render|load_holo', { root, request: request ?? null, shared: !!webview, ...from });
 			if (!info.shared) return { info, buffer: await fetchBytes(url('model', { path: info.path })) };
 			const buffer = await sharedBuffer(info.path);
 			return { info, buffer, release: () => webview!.releaseBuffer(buffer) };
 		},
-		async hueLut(): Promise<VolumeData> {
-			const buf = await fetchBytes(url('hue_lut', from));
-			const view = new DataView(buf);
-			const [width, height, depth] = [0, 4, 8].map((o) => view.getUint32(o, true));
-			return { width, height, depth, data: new Uint8Array(buf, 12) };
-		},
-		async surroundings(ref) {
-			const buf = await fetchBytes(url('surroundings', { path: ref.container, file: ref.file, ...from }));
-			const view = new DataView(buf);
-			const [width, height] = [0, 4].map((o) => view.getUint32(o, true));
-			return { width, height, data: new Uint16Array(buf, 8) };
-		}
+		...byteSource((route, params) => fetchBytes(url(route, { ...params, ...from })))
 	};
 	sources.set(install, source);
 	return source;

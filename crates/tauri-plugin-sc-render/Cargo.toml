@@ -9,7 +9,6 @@ links = "tauri-plugin-sc-render"
 sc-render = { workspace = true }
 # 2.12: `with_webview` hands out the webview2-com 0.39 types used below.
 tauri = { version = "2.12", features = [] }
-urlencoding = "2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

@@ -18,6 +18,7 @@ import { GAME_TONE_MAPPING, meter } from './game-light';
 import { Library, type RenderSource } from './library';
 import { LocationRig } from './location';
 import { lightBySurroundings } from './materials';
+import { frameStats, type FrameStats } from './stats';
 import type { Location, ScenePart, ShipScene } from './types';
 
 /**
@@ -203,9 +204,9 @@ export class ShipView {
 		this.scene.add(this.interior);
 	}
 
-	resize(width: number, height: number) {
+	resize(width: number, height: number, ratio = window.devicePixelRatio) {
 		if (width < 1 || height < 1 || this.disposed) return;
-		this.renderer.setPixelRatio(window.devicePixelRatio);
+		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(width, height, false);
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
@@ -242,7 +243,8 @@ export class ShipView {
 		await this.ensureInterior(ship, log, generation);
 		if (generation !== this.generation) return log;
 		this.applyMode();
-		log.push(this.stats());
+		const { calls, triangles } = this.renderer.info.render;
+		log.push(`frame: ${calls} draws, ${(triangles / 1e6).toFixed(2)} M triangles`);
 		return log;
 	}
 
@@ -265,10 +267,9 @@ export class ShipView {
 		return this.holo?.settled() ?? Promise.resolve();
 	}
 
-	/** What the last frame cost. */
-	stats(): string {
-		const now = this.renderer.info.render;
-		return `frame: ${now.calls} draws, ${(now.triangles / 1e6).toFixed(2)} M triangles`;
+	/** Draw a frame and count what it costs. */
+	stats(): FrameStats {
+		return frameStats(this.renderer, () => this.render());
 	}
 
 	/**
@@ -404,6 +405,14 @@ export class ShipView {
 		this.camera.updateProjectionMatrix();
 		this.controls.update();
 		this.expose();
+		this.render();
+	}
+
+	/** Look at the ship's centre from `offset` of it, in ship radii. */
+	lookFrom(offset: [number, number, number]) {
+		this.controls.target.copy(this.centre);
+		this.camera.position.copy(this.centre).add(new THREE.Vector3(...offset).multiplyScalar(this.radius));
+		this.controls.update();
 		this.render();
 	}
 

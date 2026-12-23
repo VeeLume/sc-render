@@ -8,10 +8,12 @@ import * as THREE from 'three';
 import type { BoneInfo, ModelInfo, MeshShape, PartLook, SceneItem, SceneMotion, ScenePaletteDecal, ScenePaletteEntry, ScenePart, SubMaterialInfo } from './types';
 import { Library, type MotionData, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
+import { frameStats, type FrameStats } from './stats';
 import { FaceField, faceOffsets, moveVertices } from './face';
 import { Gaze, JOINTS, LookPoses, headShare, type Angles } from './gaze';
 import { buildMaterial, hairCasters, lightBySurroundings, softEdges } from './materials';
-import { StageRoom, type Stage } from './stage';
+import { StageRoom, type Stage, type StageCamera } from './stage';
+
 /** A tint palette: entries A, B, C and the logo. */
 export interface Palette {
 	entries: ScenePaletteEntry[];
@@ -32,6 +34,16 @@ const FIT = 0.66;
 const ang3 = (d: [number, number, number]) => new THREE.Euler(d[0] * DEG, d[1] * DEG, d[2] * DEG, 'ZYX');
 
 export type ToneMap = 'agx' | 'neutral' | 'aces' | 'linear' | 'game';
+
+/** How the item is turned and framed; see `Cell.setView`. */
+export interface CellView {
+	/** Degrees about the vertical, from the inventory's pose. */
+	turn: number;
+	/** 1 fits the cell. */
+	zoom: number;
+	/** The view centre's offset, in cell heights. */
+	pan: [number, number];
+}
 
 /**
  * Calibrated against in-game cells (JS-400, PIPS can): linear tone mapping
@@ -105,6 +117,8 @@ export class Cell {
 	/** The head has yet to arrive. */
 	private turning = false;
 	private started = 0;
+	/** The moment `hold` stopped at, in seconds. */
+	private held: number | null = null;
 	private tick = 0;
 	/** On screen, as far as the page can tell. */
 	private inView = true;
@@ -115,6 +129,11 @@ export class Cell {
 
 	/** What stands around the figure instead of an empty cell. */
 	private stage: StageRoom | null = null;
+	/** The camera `through` looks through instead of the cell's own, and where it stands. */
+	private outside: StageCamera | null = null;
+	private outer: THREE.PerspectiveCamera | null = null;
+	/** The stage's exposure through the cell's own camera. */
+	private exposure = 1;
 	/** Bumped per `setStage`, as `generation` is per `show`. */
 	private stageAsked = 0;
 	/** The last show's lighting, and where its model's frame is in the scene, unturned. */
@@ -166,12 +185,13 @@ export class Cell {
 	}
 
 	/**
-	 * Size the drawing buffer to the canvas's `width` x `height` CSS pixels.
-	 * The canvas may have any shape: the cell stays whole in it (see `fit`).
+	 * Size the drawing buffer to the canvas's `width` x `height` CSS pixels,
+	 * at `ratio` pixels each. The canvas may have any shape: the cell stays
+	 * whole in it (see `fit`).
 	 */
-	resize(width: number, height: number) {
+	resize(width: number, height: number, ratio = window.devicePixelRatio) {
 		if (width < 1 || height < 1) return;
-		this.renderer.setPixelRatio(window.devicePixelRatio);
+		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(width, height, false);
 		this.camera.aspect = width / height;
 		this.applyView();
@@ -190,6 +210,9 @@ export class Cell {
 		const ratio = this.renderer.getPixelRatio();
 		const turn = this.turn?.quaternion.clone();
 		const view = { zoom: this.zoom, pan: this.pan.clone() };
+		const { outside } = this;
+		this.outside = null;
+		if (outside && this.stage) this.expose(this.exposure);
 		this.rig?.move(null);
 		this.renderer.setPixelRatio(1);
 		this.renderer.setSize(width, height, false);
@@ -209,7 +232,8 @@ export class Cell {
 		if (turn) this.turn!.quaternion.copy(turn);
 		this.zoom = view.zoom;
 		this.pan.copy(view.pan);
-		this.applyView();
+		if (outside) this.through(outside);
+		else this.applyView();
 		return out;
 	}
 
@@ -357,12 +381,25 @@ export class Cell {
 		this.follow();
 	}
 
+	/**
+	 * Stop at `seconds` into the motion, the head where it is going, until
+	 * `null` plays on from there. Stays over the next `show`. Then nothing
+	 * draws by itself, and the same calls give the same picture: for frames of
+	 * a clip, and for pictures to compare.
+	 */
+	hold(seconds: number | null) {
+		if (seconds === null && this.held !== null) this.started = performance.now() - this.held * 1000;
+		this.held = seconds;
+		this.follow();
+	}
+
 	/** The figure as it is now, its head `step` seconds further towards the viewer. */
 	private pose(step: number) {
 		const { rig, model, gaze } = this;
 		if (!rig || !model) return;
+		if (this.held !== null) step = Infinity;
 		model.updateWorldMatrix(true, false);
-		const viewer = this.watching ? model.worldToLocal(this.camera.position.clone()) : null;
+		const viewer = this.watching ? model.worldToLocal((this.outer ?? this.camera).position.clone()) : null;
 		this.turning = !rig.move(this.motion, this.seconds(), { gaze, viewer, step });
 	}
 
@@ -381,13 +418,13 @@ export class Cell {
 	}
 
 	private seconds(): number {
-		return (performance.now() - this.started) / 1000;
+		return this.held ?? (performance.now() - this.started) / 1000;
 	}
 
 	/** Draw frame after frame for as long as something moves in view. */
 	private run() {
 		// A held pose has one frame, and that is drawn already.
-		const moves = this.turning || (!!this.motion && this.motion.frames > 1);
+		const moves = this.held === null && (this.turning || (!!this.motion && this.motion.frames > 1));
 		if (!moves || !this.inView) {
 			clearTimeout(this.asking);
 			this.asking = undefined;
@@ -471,7 +508,7 @@ export class Cell {
 		this.lights = [];
 		if (this.stage && this.shown) {
 			const { frame } = this.shown;
-			const { bounce, stops } = this.stage.stage;
+			const { bounce } = this.stage.stage;
 			const scale = frame.getMaxScaleOnAxis();
 			this.stage.place(frame, scale, !!fx.clip?.toLowerCase().includes('female'));
 			this.lightAround(0, 1, 'game');
@@ -486,10 +523,8 @@ export class Cell {
 			this.scene.environmentIntensity = bounce;
 			// Measured once per show: a turn or a step must not make it flicker.
 			this.applyView();
-			this.stage.expose(null);
-			const exposure = this.stage.meter(this.renderer, this.scene, this.camera) * 2 ** stops;
-			this.renderer.toneMappingExposure = exposure;
-			this.stage.expose(exposure);
+			this.exposure = this.meter(this.camera);
+			this.expose(this.outer ? this.meter(this.outer) : this.exposure);
 			return;
 		}
 		const group = new THREE.Group();
@@ -522,6 +557,33 @@ export class Cell {
 		this.lights.push(group);
 		this.lightAround(opts.ambient, opts.env ?? 0, opts.toneMap ?? 'linear');
 		this.renderer.toneMappingExposure = 1;
+	}
+
+	/** The stage's exposure for what `camera` sees. */
+	private meter(camera: THREE.PerspectiveCamera): number {
+		const stage = this.stage!;
+		stage.expose(null);
+		return stage.meter(this.renderer, this.scene, camera) * 2 ** stage.stage.stops;
+	}
+
+	private expose(exposure: number) {
+		this.renderer.toneMappingExposure = exposure;
+		this.stage?.expose(exposure);
+	}
+
+	/**
+	 * Look at the stage through a camera of your own, as a screenshot from the
+	 * game was taken, or with `null` through the cell's again. Turn, zoom and
+	 * pan keep working on the cell's. Stays over the next `show` and `setStage`;
+	 * without a stage it does nothing.
+	 */
+	through(camera: StageCamera | null) {
+		this.outside = camera;
+		this.placeCamera();
+		this.pose(0);
+		if (this.stage && this.shown) this.expose(this.outer ? this.meter(this.outer) : this.exposure);
+		this.render();
+		this.run();
 	}
 
 	private lightAround(ambient: number, env: number, toneMap: ToneMap) {
@@ -596,6 +658,18 @@ export class Cell {
 		this.applyView();
 	}
 
+	/** Turn, zoom and pan to exact values, as by hand; what is left out stays. */
+	setView({ turn, zoom, pan }: Partial<CellView>) {
+		if (turn !== undefined && this.turn) {
+			this.camera.updateMatrixWorld();
+			const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+			this.turn.quaternion.setFromAxisAngle(up, turn * DEG);
+		}
+		if (zoom !== undefined) this.zoom = zoom;
+		if (pan) this.pan.set(...pan);
+		this.applyView();
+	}
+
 	/** Back to the whole item: rotation, zoom and pan. */
 	resetView() {
 		this.zoom = 1;
@@ -630,6 +704,7 @@ export class Cell {
 			.addScaledVector(right, this.pan.x)
 			.addScaledVector(up, this.pan.y);
 		this.camera.updateMatrixWorld();
+		this.outer = this.outside && (this.stage?.camera(this.outside, this.camera) ?? null);
 	}
 
 	/** Free the WebGL context (a page leaving must call this; contexts are few). */
@@ -645,9 +720,14 @@ export class Cell {
 		this.renderer.forceContextLoss();
 	}
 
+	/** Draw a frame and count what it costs. */
+	stats(): FrameStats {
+		return frameStats(this.renderer, () => this.render());
+	}
+
 	render() {
 		lightBySurroundings(!!this.stage);
-		if (this.stage) this.stage.draw(this.renderer, this.scene, this.camera);
+		if (this.stage) this.stage.draw(this.renderer, this.scene, this.outer ?? this.camera);
 		else this.renderer.render(this.scene, this.camera);
 	}
 }

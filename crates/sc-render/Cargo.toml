@@ -13,6 +13,7 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 specta = { workspace = true, optional = true }
 half = "2"
+urlencoding = "2"
 image_dds = { version = "0.7.2", default-features = false, features = ["ddsfile", "image"] }
 
 [dev-dependencies]

@@ -6,3 +6,10 @@ default:
     @just --list
 
 # --- repo-local recipes below (add yours here) ---
+
+# Not through a shell: on Windows it takes a case's JSON apart.
+# Pictures of the renderer without the lab or a window; no arguments: how.
+[positional-arguments]
+[script('node')]
+render *args:
+    import(require('node:url').pathToFileURL('apps/lab/render/render.mjs'))

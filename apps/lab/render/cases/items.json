@@ -1,0 +1,23 @@
+[
+	{"item": "behr_rifle_ballistic_01_sf01", "size": [1000, 700]},
+	{"item": "gmni_pistol_ballistic_01_pink_cian01", "size": [1000, 700]},
+	{"item": "POWR_AMRS_S02_JS400_SCItem", "size": [1000, 700]},
+	{"item": "can_drink_3_energy_a", "size": [1000, 700]},
+	{"inventory": "Bosco Weapon Display Rack", "size": [1000, 700]},
+	{"item": "srvl_combat_medium_core_03_01_01", "size": [1000, 700]},
+	{"item": "qrt_specialist_medium_helmet_01_01_16", "size": [1000, 700]},
+	{"inventory": "Cataby Backpack", "size": [1000, 700]},
+	{"inventory": "Sol-III Flight Suit", "size": [1000, 700]},
+	{"item": "grin_multitool_01_black01", "size": [1000, 700]},
+	{"item": "rsi_deckcrew_armor_light_helmet_01_01_10", "size": [1000, 700]},
+	{"item": "eld_shirt_04_drake_04", "size": [1000, 700]},
+	{"item": "Harvestable_Mineral_1H_Beradom", "size": [1000, 700]},
+	{"item": "Carryable_1H_CY_Physical_Currency_Scrip_Merc_1", "size": [1000, 700]},
+	{"item": "none_pistol_ballistic_01", "size": [1000, 700]},
+	{"item": "vgl_flightsuit_helmet_01_03_01", "size": [1000, 700]},
+	{"item": "crlf_consumable_healing_01", "size": [1000, 700]},
+	{"inventory": "Player", "size": [1000, 700]},
+	{"inventory": "PU_Protos_Head", "size": [1000, 700]},
+	{"item": "dmc_jacket_13_01_01", "size": [1000, 700]},
+	{"item": "dmc_jacket_04_01_01", "size": [1000, 700]}
+]

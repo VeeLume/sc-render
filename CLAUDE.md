@@ -23,6 +23,8 @@ apps/lab/                        sc-item-render: the lab app (Tauri + SvelteKit)
                                  (DataCore items, Starlume inventory dumps, .chf colours) and
                                  the ship damage tooling (collision shell, shots, exposure)
                                  are apps/lab/crates/lab-catalog, not part of the library.
+apps/lab/render/                 Pictures without the lab or a window (see Running it), fed by
+                                 apps/lab/crates/lab-serve over localhost.
 ```
 
 ## Where things belong
@@ -112,6 +114,12 @@ Nothing here may ship game data: every asset is read from the local install at r
   makes glow. A lamp with a shadow or a picture is drawn in a pass of its own, since a material has
   16 texture slots. It was checked against a screenshot through the game's own camera: fix what
   differs in the renderer, never by changing a lamp.
+- **Bytes for the page** are laid out in `sc_render::wire` and read in `decode.ts`, for the plugin
+  and `lab-serve` alike. Change both together.
+- **Exact pictures**: `Cell.hold(seconds)` stops at a moment with the head arrived and nothing
+  drawing by itself, `setView` and `through` (a camera in the stage's coordinates) place the
+  view, `resize` takes a pixel ratio, `ShipView.lookFrom` and `settled` do it for ships, `stats`
+  counts a frame over all its passes.
 - The lab's dev run renders a fixed item set and writes snapshots and logs to
   `%APPDATA%/icu.veelume.scitemrender/snapshots/`; compare them across renderer changes.
 
@@ -124,6 +132,23 @@ just check      # what CI runs: fmt, clippy -D warnings, svelte-check
 
 `tauri dev` watches only `apps/lab/src-tauri`: after changing `crates/` or
 `apps/lab/crates/`, touch a file there to rebuild.
+
+Check a change to the renderer with pictures first; no window opens and the lab need not run:
+
+```
+just render check                                 # made-up spheres, no game needed, seconds
+just render run figures --against HEAD            # cases/figures.json, this tree beside the last commit
+just render shot '{"figure":"character","stage":"Dark bay","size":[1280,720]}' target/a.png
+just render script some.mjs                       # a script of your own against the page
+```
+
+`just render` lists the rest, `Case` in `apps/lab/render/page/main.ts` what a case can say. Look
+at the `sheet.png` it names, not only at the verdicts. All of it stays in `target/render`: it shows
+the game's art and the player's own things, so commit cases, never pictures. `--against` a commit
+takes its TypeScript only; for a change in Rust, `run` before it and compare with that folder.
+Answers of the catalog are kept until the game or `lab-serve` changes; the first run after that
+takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
+buffers, `window_shown` or the mouse: those still need `just dev`.
 
 ## Releasing
 
