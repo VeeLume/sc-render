@@ -304,6 +304,10 @@ positions: ([number, number, number])[]; indices: number[] }
  */
 export type InteriorBrush = { geometry: string; 
 /**
+ * The `.mtl` it is drawn with there; `None` is the geometry's own.
+ */
+material: string | null; 
+/**
  * Ship frame, 3 × 4 row-major.
  */
 transform: [number, number, number, number, number, number, number, number, number, number, number, number] }

@@ -493,21 +493,21 @@ export class ShipView {
 	private async ensureInterior(ship: ShipScene, log: string[], generation: number) {
 		if (this.interiorBuilt || !ship.interior.length) return;
 		this.interiorBuilt = true;
-		const placements = new Map<string, { geometry: string; at: THREE.Matrix4[] }>();
+		const placements = new Map<string, { geometry: string; material: string | null; at: THREE.Matrix4[] }>();
 		for (const b of ship.interior) {
-			const key = b.geometry.toLowerCase();
+			const key = `${b.geometry}|${b.material ?? ''}`.toLowerCase();
 			const t = b.transform;
 			const m = new THREE.Matrix4().set(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1);
-			const entry = placements.get(key) ?? { geometry: b.geometry, at: [] };
+			const entry = placements.get(key) ?? { geometry: b.geometry, material: b.material, at: [] };
 			entry.at.push(m);
 			placements.set(key, entry);
 		}
 		const quiet: string[] = [];
-		await pool([...placements.values()], 8, async ({ geometry, at }) => {
+		await pool([...placements.values()], 8, async ({ geometry, material, at }) => {
 			const part: ScenePart = {
 				record: geometry.split('/').pop() ?? geometry,
 				guid: '',
-				pieces: [{ geometry, material: null }],
+				pieces: [{ geometry, material }],
 				skeleton: null,
 				attachments: [],
 				palette: null,
@@ -540,7 +540,7 @@ export class ShipView {
 		});
 		if (generation !== this.generation) return;
 		this.clipAll(this.interior);
-		log.push(`interior: ${placements.size} geometry files, ${this.batches.length} instanced draws`);
+		log.push(`interior: ${placements.size} geometry files and materials, ${this.batches.length} instanced draws`);
 	}
 
 	/** Remove and free everything of the last ship. */

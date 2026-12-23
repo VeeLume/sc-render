@@ -1,10 +1,9 @@
-//! The game locations a ship can be shown in, read from their object
-//! containers: their lamps and baked panoramas.
-//!
-//! The reader is here to try the idea out. It is game knowledge, so it
-//! belongs in sc-holotable once it has settled.
+//! The game locations a ship can be shown in: which lamps of their object
+//! containers count there, and the panorama baked at the spot.
 
-use sc_extract::object_container::{self, Socpak, XmlNode};
+use sc_extract::generated::ELightType;
+use sc_extract::object_container::{self, Socpak};
+use sc_extract::{ContainerLights, Probe};
 use sc_render::{Assets, Location, LocationLight, Room, Star, SurroundingsRef};
 
 use crate::{Error, Result};
@@ -118,18 +117,22 @@ pub fn location(assets: &Assets, id: &str) -> Result<Location> {
     let names: Vec<String> = (0..pak.len())
         .map(|i| pak.name(i).unwrap_or_default().replace('\\', "/"))
         .collect();
-    let mut found = Found::default();
+    let (mut lamps, mut probe) = (Vec::new(), None);
     for (i, name) in names.iter().enumerate() {
-        if name.to_ascii_lowercase().ends_with(".soc") {
-            for root in documents(&pak.read(i)?) {
-                read_lights(&root, place.probe, &mut found);
-            }
+        if name.to_ascii_lowercase().ends_with(".soc")
+            && let Some(root) = object_container::decode(&pak.read(i)?)?
+        {
+            let lights = ContainerLights::read(&root);
+            lamps.extend(lights.lamps.iter().filter_map(Lamp::new));
+            let wanted = |p: &Probe| p.name.eq_ignore_ascii_case(place.probe);
+            probe = probe.or_else(|| lights.probes.into_iter().find(wanted));
         }
     }
-    let probe = found.probe.ok_or_else(|| missing(place.probe))?;
+    let probe = probe.ok_or_else(|| missing(place.probe))?;
     // The path is the game's own or the source picture's; the container holds
     // the end of it.
-    let texture = probe.texture.replace('\\', "/").to_ascii_lowercase();
+    let texture = probe.texture.as_deref().unwrap_or_default();
+    let texture = texture.replace('\\', "/").to_ascii_lowercase();
     let texture = texture.trim_end_matches(".tif").trim_end_matches(".dds");
     let file = names
         .into_iter()
@@ -143,7 +146,7 @@ pub fn location(assets: &Assets, id: &str) -> Result<Location> {
         id: place.id.into(),
         label: place.label.into(),
         star: place.star,
-        lights: strongest(&found.lamps, &probe, place.room.map_or(0.0, |r| -r.min[2])),
+        lights: strongest(&lamps, &probe, place.room.map_or(0.0, |r| -r.min[2])),
         surroundings: SurroundingsRef {
             container: place.container.into(),
             file,
@@ -153,17 +156,7 @@ pub fn location(assets: &Assets, id: &str) -> Result<Location> {
     })
 }
 
-/// Every CryXML document in a `.soc`.
-fn documents(soc: &[u8]) -> Vec<XmlNode> {
-    const MAGIC: &[u8] = b"CryXmlB";
-    soc.windows(MAGIC.len())
-        .enumerate()
-        .filter(|(_, w)| *w == MAGIC)
-        .filter_map(|(at, _)| object_container::decode(&soc[at..]).ok().flatten())
-        .collect()
-}
-
-/// A lamp as authored, in the container's frame.
+/// A lamp that shines, in the container's frame.
 struct Lamp {
     name: String,
     position: [f64; 3],
@@ -175,120 +168,46 @@ struct Lamp {
     bulb: f32,
 }
 
-struct Probe {
-    position: [f64; 3],
-    /// Its axes, which are the panorama's.
-    turn: [f32; 4],
-    intensity: f32,
-    texture: String,
-}
-
-#[derive(Default)]
-struct Found {
-    lamps: Vec<Lamp>,
-    probe: Option<Probe>,
-}
-
-/// The lamps and the wanted probe of one document. They are baked into the
-/// light groups, or entities of their own in the older containers.
-fn read_lights(root: &XmlNode, probe_name: &str, found: &mut Found) {
-    for entity in root.descendants().filter(|n| n.tag == "Entity") {
-        let base: [f64; 3] = numbers(entity.attr("Pos")).unwrap_or_default();
-        let turn: [f32; 4] = numbers(entity.attr("Rotate")).unwrap_or(UNTURNED);
-        if matches!(
-            entity.attr("EntityClass"),
-            Some("Light" | "EnvironmentLight")
-        ) {
-            read_light(entity, probe_name, base, turn, found);
-            continue;
+impl Lamp {
+    /// `None` for a lamp that is off, or that only scales the ambient light.
+    fn new(l: &sc_extract::Lamp) -> Option<Self> {
+        let state = &l.default;
+        let shines = !matches!(l.kind, ELightType::Ambient | ELightType::Unrecognized(_));
+        if !l.active || state.intensity <= 0.0 || !shines {
+            return None;
         }
-        let Some(baked) = entity.descendants().find(|n| n.tag == "BakedInLights") else {
-            continue;
-        };
-        for node in &baked.children {
-            let form = node.children_named("RelativeXForm").next();
-            let offset = numbers(form.and_then(|f| f.attr("translation"))).unwrap_or_default();
-            let own = numbers(form.and_then(|f| f.attr("rotation"))).unwrap_or(UNTURNED);
-            let moved = rotate(turn, offset);
-            let position = std::array::from_fn(|i| base[i] + f64::from(moved[i]));
-            read_light(node, probe_name, position, multiply(turn, own), found);
-        }
-    }
-}
-
-fn read_light(
-    node: &XmlNode,
-    probe_name: &str,
-    position: [f64; 3],
-    turn: [f32; 4],
-    found: &mut Found,
-) {
-    let find = |tag: &str| node.descendants().find(|n| n.tag == tag);
-    let name = node.attr("Name").unwrap_or_default();
-    if name.eq_ignore_ascii_case(probe_name) {
-        found.probe = Some(Probe {
-            position,
-            turn,
-            intensity: number(find("defaultState").and_then(|n| n.attr("intensity"))),
-            texture: find("miscParams")
-                .and_then(|n| n.attr("cubemapTexture"))
-                .unwrap_or_default()
-                .to_string(),
+        let mut bulb = l.bulb_radius.max(0.002);
+        let omni = matches!(l.kind, ELightType::Omni | ELightType::SoftOmni);
+        let beam = (!omni).then(|| {
+            let fov = l.fov.clamp(1.0, 178.0);
+            if l.kind == ELightType::Projector {
+                bulb /= (fov / 2.0).to_radians().tan();
+            } else {
+                bulb = (l.plane[0] + l.plane[1]) / 4.0;
+            }
+            (rotate(l.rotation, [1.0, 0.0, 0.0]), fov)
         });
+        Some(Self {
+            name: l.name.clone(),
+            position: l.position,
+            beam,
+            color: if l.use_temperature {
+                temperature(state.temperature)
+            } else {
+                state.color
+            },
+            intensity: state.intensity,
+            range: l.radius,
+            bulb,
+        })
     }
-    if let Some(light) = find("EntityComponentLight")
-        && let Some(mut lamp) = read_lamp(light, position)
-    {
-        lamp.name = name.to_string();
-        if let Some((direction, _)) = &mut lamp.beam {
-            *direction = rotate(turn, [1.0, 0.0, 0.0]);
-        }
-        found.lamps.push(lamp);
-    }
-}
-
-/// `None` for a lamp that is off, or that only scales the ambient light.
-fn read_lamp(light: &XmlNode, position: [f64; 3]) -> Option<Lamp> {
-    let child = |tag: &str| light.children.iter().find(|n| n.tag == tag);
-    let state = child("defaultState")?;
-    let intensity = number(state.attr("intensity"));
-    let kind = light.attr("lightType").unwrap_or_default();
-    if intensity <= 0.0 || matches!(kind, "Ambient" | "Directional") {
-        return None;
-    }
-    let color = if light.attr("useTemperature") == Some("1") {
-        temperature(number(state.attr("temperature")))
-    } else {
-        let c = state.children_named("color").next();
-        ["r", "g", "b"].map(|k| number(c.and_then(|c| c.attr(k))))
-    };
-    let size = |k: &str| number(child("sizeParams").and_then(|n| n.attr(k)));
-    let mut bulb = size("bulbRadius").max(0.002);
-    let beam = (kind != "Omni" && kind != "SoftOmni").then(|| {
-        let fov = number(child("projectorParams").and_then(|n| n.attr("FOV"))).clamp(1.0, 178.0);
-        if kind == "Projector" {
-            bulb /= (fov / 2.0).to_radians().tan();
-        } else {
-            bulb = (size("planeWidth") + size("planeHeight")) / 4.0;
-        }
-        ([0.0; 3], fov)
-    });
-    Some(Lamp {
-        name: String::new(),
-        position,
-        beam,
-        color,
-        intensity,
-        range: size("lightRadius"),
-        bulb,
-    })
 }
 
 /// The lamps that light the spot `height` below the probe, strongest first.
 /// A ship is wide, so a beam counts when it passes a few metres above the
 /// floor there.
 fn strongest(lamps: &[Lamp], probe: &Probe, height: f32) -> Vec<LocationLight> {
-    let [w, x, y, z] = probe.turn;
+    let [w, x, y, z] = probe.rotation;
     let back = [w, -x, -y, -z];
     // Into the panorama's axes, from the spot.
     let place = |l: &Lamp| -> [f32; 3] {
@@ -325,29 +244,6 @@ fn strongest(lamps: &[Lamp], probe: &Probe, height: f32) -> Vec<LocationLight> {
             bulb_radius: l.bulb,
         })
         .collect()
-}
-
-fn number(v: Option<&str>) -> f32 {
-    v.and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)
-}
-
-fn numbers<T: std::str::FromStr, const N: usize>(v: Option<&str>) -> Option<[T; N]> {
-    let list: Vec<T> = v?.split(',').map_while(|p| p.trim().parse().ok()).collect();
-    list.try_into().ok()
-}
-
-/// The quaternion (w, x, y, z) that turns nothing.
-const UNTURNED: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
-
-/// First `b`, then `a`.
-fn multiply(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    let ([aw, ax, ay, az], [bw, bx, by, bz]) = (a, b);
-    [
-        aw * bw - ax * bx - ay * by - az * bz,
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-    ]
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -429,12 +325,19 @@ mod tests {
         );
     }
 
-    fn probe(turn: [f32; 4]) -> Probe {
+    const UNTURNED: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+    fn probe(rotation: [f32; 4]) -> Probe {
         Probe {
+            name: String::new(),
             position: [0.0; 3],
-            turn,
+            rotation,
+            active: true,
             intensity: 1.0,
-            texture: String::new(),
+            color: [1.0; 3],
+            texture: None,
+            size: [10.0; 3],
+            projection: None,
         }
     }
 
@@ -446,13 +349,5 @@ mod tests {
         let lit = strongest(&[lamp([0.0, 5.0, 1.0], None, 1.0)], &turned, 4.0);
         let at = lit[0].position;
         assert!((at[0] - 5.0).abs() < 1e-4 && at[1].abs() < 1e-4 && (at[2] - 5.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn two_turns_make_one() {
-        let (a, b) = ([0.5, 0.5, -0.5, 0.5], [0.8, 0.0, 0.6, 0.0]);
-        let v = [1.0, 2.0, 3.0];
-        let (one, two) = (rotate(multiply(a, b), v), rotate(a, rotate(b, v)));
-        assert!((0..3).all(|i| (one[i] - two[i]).abs() < 1e-5));
     }
 }

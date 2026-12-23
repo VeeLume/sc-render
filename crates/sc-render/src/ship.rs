@@ -48,6 +48,8 @@ pub struct NodePart {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InteriorBrush {
     pub geometry: String,
+    /// The `.mtl` it is drawn with there; `None` is the geometry's own.
+    pub material: Option<String>,
     /// Ship frame, 3 × 4 row-major.
     pub transform: [f32; 12],
 }

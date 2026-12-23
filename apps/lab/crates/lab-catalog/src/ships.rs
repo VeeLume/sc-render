@@ -318,6 +318,7 @@ impl Hangar {
             .into_iter()
             .map(|b| InteriorBrush {
                 geometry: b.geometry,
+                material: b.material,
                 transform: std::array::from_fn(|k| b.transform[k / 4][k % 4]),
             })
             .collect())

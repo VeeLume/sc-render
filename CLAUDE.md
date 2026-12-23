@@ -82,8 +82,8 @@ Nothing here may ship game data: every asset is read from the local install at r
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure
-  and curve are the game's. The list of places and the container reader are in the lab
-  (`lab-catalog/src/locations.rs`); the reader belongs in holotable. Probe:
+  and curve are the game's. The list of places, and which lamps count there, are in the lab
+  (`lab-catalog/src/locations.rs`); holotable reads the containers. Probe:
   `cargo run -p lab-catalog --example location_probe -- hangar`. Cells keep the inventory's light.
 - The lab's dev run renders a fixed item set and writes snapshots and logs to
   `%APPDATA%/icu.veelume.scitemrender/snapshots/`; compare them across renderer changes.
