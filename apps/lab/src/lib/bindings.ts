@@ -477,6 +477,12 @@ clip: string | null;
  */
 motions: SceneMotion[]; 
 /**
+ * The poses a character turns its head with, one frame per direction, for
+ * [`Assets::motion`](crate::Assets::motion); `None` for a mannequin and
+ * anything else.
+ */
+look: string | null; 
+/**
  * What could not be resolved (shown in the log).
  */
 notes: string[] }

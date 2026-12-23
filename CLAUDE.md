@@ -54,10 +54,11 @@ Nothing here may ship game data: every asset is read from the local install at r
   holotable versions make it two types). Compare `scene_probe` output (lab-catalog example)
   before and after.
 - **A view draws on demand.** No animation loop: a frame comes from orbit, resize or a setter,
-  and from the holo only while parts are swapping in or fading. The one exception is
-  `Cell.play`, and only while the canvas is on screen and its window shows
-  (`RenderSource.shown`: WebView2 does not tell the page it was minimised or hidden). Hosts are
-  resident tray apps; `dispose` must free the GPU memory.
+  and from the holo only while parts are swapping in or fading. The exceptions are
+  `Cell.play` and a head still turning to the viewer (it stops once it has arrived), and only
+  while the canvas is on screen and its window shows (`RenderSource.shown`: WebView2 does not tell
+  the page it was minimised or hidden). Hosts are resident tray apps; `dispose` must free the GPU
+  memory.
 - **The holo is built in Rust** (`Assets::holo`) and posted to WebView2 as a shared buffer: one
   file at a time over the bridge cost a capital ship 6 to 13 s. It opens at the game's level 2
   and each part refines on its own (`holo-model.ts`; `REFINE_PIXELS` is the one tuned number).
@@ -69,7 +70,11 @@ Nothing here may ship game data: every asset is read from the local install at r
   shaders' own names and an offset per vertex; `face.ts` makes hair and brows follow the head.
   Values go only to the submaterials the game's customizer edits (`PartLook.submaterials`). Skin
   scatter (`SKIN_LIGHT_GLSL`), the eyelids' shade, hair's self-shadow and its density up close
-  (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's.
+  (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's. So are the
+  shadow offsets (`SKIN_SHADOW_LIFT`, `HAIR_SHADOW_LIFT`): too large and the shadow under the chin
+  goes. Hair on the head casts as many points as its opacity (`hairCasters`).
+- **One mesh per node and material** (`buildItem`): submeshes that share both are joined. Every lamp
+  with a shadow or picture draws the whole figure again, so draw calls are what a stage costs.
 - **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in
   Rust (`Assets::motion`, `/motion`); `CharacterRig.follow` / `move` carry bones, worn items and
   added bones along. Clips are layered in Rust (`motion.rs`): one that moves only part of the
@@ -79,6 +84,14 @@ Nothing here may ship game data: every asset is read from the local install at r
   travel are held on the spot. The figure is framed, and `capture` taken, in the still pose. Cloth
   and straps stay stiff. `play` also takes a clip's path: the lab's Try on page lists every one
   (`lab-catalog/src/motions.rs`), to choose which the library offers (`motions()` in `scene.rs`).
+- **Looking at the viewer** (`SceneItem.look`, `gaze.ts`, `Cell.lookAtViewer`): a character's head
+  and eyes follow the camera, on top of any motion; a mannequin's never do. Neck and head are turned
+  by the game's own look poses, `nw_neck_only_lookposes.aim`: a `.caf` under other chunk ids
+  (`motion::read_look_poses`; holotable does not read them yet), 3 rows of 7 directions, blended.
+  That this set is the one the character creator uses, how much of the way the head goes (`HEAD`,
+  the eyes go the rest), the reach and the speed are fits. The turn is measured from where a motion
+  has the head on average, so its nods stay. `capture` looks ahead. Place the camera before posing:
+  the head aims at it.
 - **Locations** (`ShipView.setLocation`, `location.ts`, `game-light.ts`): the panorama the game
   baked at a spot is surroundings, floor picture and ambient light; up to four lamps shine live,
   scaled so the panorama's floor comes out right, and the first casts the only shadow. Exposure
@@ -92,6 +105,7 @@ Nothing here may ship game data: every asset is read from the local install at r
   looking harsh: the room's own light, captured where the figure stands (`capture`, two bounces);
   lamps with a size, for wide highlights (ship locations too) and a shadow that softens with
   distance (`game-light.ts`; needs `BasicShadowMap`); and bloom, spread before the exposure (`Film`).
+  Highlights also widen where the surface turns within a pixel, or thin edges sparkle.
   The exposure is measured once per show, and the figure turns only about the vertical.
   `CHARACTER_CREATOR` is read instead of built: `Assets::container_scene` (`container.rs`) gives an
   object container's models and lamps, with each lamp's shadow, picture, clip box and the panel it

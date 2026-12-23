@@ -159,8 +159,14 @@ impl Assets {
     /// a clip that moves only part of the body plays over the idle; one that adds
     /// to a pose plays over the stand, which it is made for. On any other, bones the clip leaves out keep their place
     /// relative to their parent.
+    ///
+    /// Look poses (`.aim`, [`SceneItem::look`]) come as they are, one frame each.
     pub fn motion(&self, skeleton: &str, clip: &str, over: Option<&str>) -> Result<Motion> {
         let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
+        if clip.to_ascii_lowercase().ends_with(".aim") {
+            let poses = motion::read_look_poses(self.source.read_data(clip)?)?;
+            return Ok(motion::sample(&s, None, poses.as_ref(), None));
+        }
         let read = |path: &str| -> Result<Option<sc_extract::AnimationClip>> {
             let (file, name) = path.split_once('#').unwrap_or((path, ""));
             let clips = sc_extract::AnimationClips::read(&self.source, file)?;

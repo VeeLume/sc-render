@@ -356,6 +356,10 @@ export class StageRoom {
 				this.boxes.set(light, { toBox, from: l.clip.fade_min, to: l.clip.fade_max });
 			}
 		}
+		// Alike ones after another: three looks every material's program up anew
+		// when the next pass has another kind of lamp.
+		const kind = (l: THREE.SpotLight) => (l.castShadow ? 2 : 0) + (l.map ? 1 : 0);
+		this.solo.sort((a, b) => kind(a) - kind(b));
 	}
 
 	private addLamp(l: Omit<StageLamp, 'size'> & { bulbRadius: number; near: number; picture: THREE.Texture | null }, scale: number) {

@@ -9,7 +9,8 @@ import type { BoneInfo, ModelInfo, MeshShape, PartLook, SceneItem, SceneMotion, 
 import { Library, type MotionData, type RenderSource } from './library';
 import { GAME_TONE_MAPPING } from './game-light';
 import { FaceField, faceOffsets, moveVertices } from './face';
-import { buildMaterial, lightBySurroundings, softEdges } from './materials';
+import { Gaze, JOINTS, LookPoses, headShare, type Angles } from './gaze';
+import { buildMaterial, hairCasters, lightBySurroundings, softEdges } from './materials';
 import { StageRoom, type Stage } from './stage';
 /** A tint palette: entries A, B, C and the logo. */
 export interface Palette {
@@ -96,6 +97,13 @@ export class Cell {
 	private playing: string | null = null;
 	private over: string | null = null;
 	private motion: MotionData | null = null;
+	/** Whether a character looks at the viewer, and how far it has got with that. */
+	private watching = true;
+	private gaze = new Gaze();
+	/** The shown item without its pose and turn. */
+	private model: THREE.Object3D | null = null;
+	/** The head has yet to arrive. */
+	private turning = false;
 	private started = 0;
 	private tick = 0;
 	/** On screen, as far as the page can tell. */
@@ -122,6 +130,11 @@ export class Cell {
 	) {
 		this.lib = Library.of(source);
 		this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+		// Three warns at every draw that counts more textures than a fragment
+		// shader may read, but it counts the bones too, which the vertex shader
+		// reads. A fragment shader with too many does not link (`onShaderError`).
+		const { capabilities } = this.renderer;
+		capabilities.maxTextures += capabilities.maxVertexTextures;
 		this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 		this.renderer.toneMapping = THREE.LinearToneMapping;
 		this.renderer.shadowMap.enabled = true;
@@ -167,8 +180,8 @@ export class Cell {
 	/**
 	 * The cell as its inventory slot shows it: the game's pose and fit, no
 	 * turn, zoom or pan, `height` pixels high and as wide as the cell's aspect.
-	 * On a stage, that is part of it. Drawn into a copy, so the view on the canvas
-	 * is untouched.
+	 * On a stage, that is part of it. A character stands still and looks
+	 * ahead. Drawn into a copy, so the view on the canvas is untouched.
 	 */
 	capture(height: number): HTMLCanvasElement {
 		const width = Math.max(1, Math.round(height * this.aspect));
@@ -177,14 +190,15 @@ export class Cell {
 		const ratio = this.renderer.getPixelRatio();
 		const turn = this.turn?.quaternion.clone();
 		const view = { zoom: this.zoom, pan: this.pan.clone() };
-		if (this.motion) this.rig?.move(null);
+		this.rig?.move(null);
 		this.renderer.setPixelRatio(1);
 		this.renderer.setSize(width, height, false);
 		this.camera.aspect = width / height;
 		this.turn?.quaternion.identity();
 		this.zoom = 1;
 		this.pan.set(0, 0);
-		this.applyView();
+		this.placeCamera();
+		this.render();
 		const out = document.createElement('canvas');
 		out.width = width;
 		out.height = height;
@@ -195,7 +209,6 @@ export class Cell {
 		if (turn) this.turn!.quaternion.copy(turn);
 		this.zoom = view.zoom;
 		this.pan.copy(view.pan);
-		if (this.motion) this.rig?.move(this.motion, this.seconds());
 		this.applyView();
 		return out;
 	}
@@ -221,6 +234,7 @@ export class Cell {
 		const character = !!fx.root.skeleton?.toLowerCase().endsWith('.chr') && fx.root.pieces.length === 0;
 		await rig.init(pose ?? character, fx.clip);
 		for (const n of rig.notes) log.push(`pose: ${n}`);
+		if (fx.look) await rig.look(fx.look).catch((e: unknown) => log.push(`look ${fx.look}: ${e}`));
 		const model = await buildItem(this.lib, fx.root, log, 0, rig, looks, new Map());
 		const [wanted, wantedOver] = [this.playing, this.over];
 		const motion = await this.motionFor(rig, fx.motions).catch((e: unknown) => {
@@ -263,7 +277,7 @@ export class Cell {
 			const mesh = o as THREE.Mesh;
 			if (!mesh.isMesh) return;
 			// Glass and other see-through surfaces cast no shadow.
-			mesh.castShadow = !(mesh.material as THREE.Material).userData.noShadow;
+			mesh.castShadow = !(mesh.material as THREE.Material).userData.noShadow || !!mesh.customDepthMaterial;
 			mesh.receiveShadow = true;
 		});
 		if (generation !== this.generation) {
@@ -283,7 +297,7 @@ export class Cell {
 		this.rig = rig;
 		this.motions = fx.motions;
 		this.motion = motion;
-		if (motion) rig.move(motion, this.seconds());
+		this.model = model;
 		// A stage faces the camera, however the figure is turned to it.
 		const frame = new THREE.Matrix4().makeRotationFromEuler(ang3([90, 0, 0]));
 		view.updateWorldMatrix(true, false);
@@ -300,11 +314,13 @@ export class Cell {
 			this.zoom = 1;
 			this.pan.set(0, 0);
 		}
+		// The cell's aspect may have changed the fit.
+		this.placeCamera();
+		// Another one looks up at once, not first ahead.
+		this.pose(Infinity);
 
 		this.setLights(fx, opts);
-		// The cell's aspect may have changed the fit.
-		this.applyView();
-		this.run();
+		this.follow();
 		// Asked for something else while this one was loading.
 		if (wanted !== this.playing || wantedOver !== this.over) await this.play(this.playing, this.over);
 		log.push(...this.shaderErrors.splice(0));
@@ -327,7 +343,32 @@ export class Cell {
 		const motion = await this.motionFor(rig, motions);
 		if (rig !== this.rig || id !== this.playing || over !== this.over) return;
 		this.motion = motion;
-		rig.move(motion, this.seconds());
+		this.follow();
+	}
+
+	/**
+	 * Whether a character (`SceneItem.look`) looks at the viewer, as in the
+	 * game's character creator: head and eyes follow however the figure is
+	 * turned, until that is over its shoulder. On from the start.
+	 */
+	lookAtViewer(on: boolean) {
+		if (on === this.watching) return;
+		this.watching = on;
+		this.follow();
+	}
+
+	/** The figure as it is now, its head `step` seconds further towards the viewer. */
+	private pose(step: number) {
+		const { rig, model, gaze } = this;
+		if (!rig || !model) return;
+		model.updateWorldMatrix(true, false);
+		const viewer = this.watching ? model.worldToLocal(this.camera.position.clone()) : null;
+		this.turning = !rig.move(this.motion, this.seconds(), { gaze, viewer, step });
+	}
+
+	/** The viewer or the figure has turned: let the head follow. */
+	private follow() {
+		this.pose(0);
 		this.render();
 		this.run();
 	}
@@ -346,7 +387,7 @@ export class Cell {
 	/** Draw frame after frame for as long as something moves in view. */
 	private run() {
 		// A held pose has one frame, and that is drawn already.
-		const moves = !!this.motion && this.motion.frames > 1;
+		const moves = this.turning || (!!this.motion && this.motion.frames > 1);
 		if (!moves || !this.inView) {
 			clearTimeout(this.asking);
 			this.asking = undefined;
@@ -363,9 +404,11 @@ export class Cell {
 			this.tick = requestAnimationFrame(step);
 			// No more than 60 a second, on any screen.
 			if (now - last < 15) return;
+			// A frame long overdue does not make the head jump.
+			this.pose(last ? Math.min((now - last) / 1000, 0.1) : 0);
 			last = now;
-			this.rig?.move(this.motion, this.seconds());
 			this.render();
+			if (!this.turning) this.run();
 		};
 		this.tick = requestAnimationFrame(step);
 	}
@@ -507,14 +550,14 @@ export class Cell {
 			.setFromAxisAngle(up, dx * perPixel)
 			.multiply(new THREE.Quaternion().setFromAxisAngle(right, dy * perPixel));
 		this.turn.quaternion.premultiply(q);
-		this.render();
+		this.follow();
 	}
 
 	/** Back to the game's pose. */
 	resetRotation() {
 		if (!this.turn) return;
 		this.turn.quaternion.identity();
-		this.render();
+		this.follow();
 	}
 
 	/** Magnification (1 = the item fits the cell) and the view centre's offset
@@ -573,6 +616,11 @@ export class Cell {
 	}
 
 	private applyView() {
+		this.placeCamera();
+		this.follow();
+	}
+
+	private placeCamera() {
 		this.camera.zoom = this.zoom * this.fit;
 		this.camera.updateProjectionMatrix();
 		const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
@@ -582,13 +630,13 @@ export class Cell {
 			.addScaledVector(right, this.pan.x)
 			.addScaledVector(up, this.pan.y);
 		this.camera.updateMatrixWorld();
-		this.render();
 	}
 
 	/** Free the WebGL context (a page leaving must call this; contexts are few). */
 	dispose() {
 		this.watch.disconnect();
 		this.motion = null;
+		this.turning = false;
 		this.run();
 		this.generation++;
 		this.stageAsked++;
@@ -688,7 +736,13 @@ class CharacterRig {
 	/** The base bones in the skeleton's order, as a motion has them. */
 	private order: string[] = [];
 	/** What moves with a base bone: `to` is that bone times `offset`. */
-	private followers: { bone: string; offset: THREE.Matrix4 | null; to: THREE.Matrix4 }[] = [];
+	private followers: { bone: string; offset: THREE.Matrix4 | null; to: THREE.Matrix4; eye: boolean }[] = [];
+	/** How it turns its head; `null` when it cannot. */
+	private looks: LookPoses | null = null;
+	/** The neck or head joint each bone hangs from, itself included. */
+	private readonly onNeck = new Map<string, (typeof JOINTS)[number]>();
+	/** Where the head faces over a whole motion (`null`: the still pose). */
+	private readonly facing = new Map<MotionData | null, Angles>();
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
 	posing = false;
 	/** What the pose did, for the render log. */
@@ -728,6 +782,24 @@ class CharacterRig {
 			this.notes.push(clip!);
 		} else this.notes.push(...standingPose(this.base, this.posedBase));
 		this.posing = true;
+	}
+
+	/** Let it turn its head by the poses of `SceneItem.look`. */
+	async look(path: string) {
+		const chr = this.root.skeleton;
+		const chest = this.base.get(JOINTS[0])?.parent ?? null;
+		const poses = this.posing && chr ? await this.lib.lookPoses(chr, path) : null;
+		if (!poses || !LookPoses.fits(poses, this.order, chest)) return;
+		for (const name of this.order) {
+			for (let at: string | null = name; at; at = this.base.get(at)?.parent ?? null) {
+				const joint = JOINTS.find((j) => j === at);
+				if (!joint) continue;
+				this.onNeck.set(name, joint);
+				break;
+			}
+		}
+		const rest = (bone: string) => new THREE.Quaternion().setFromRotationMatrix(this.base.get(bone)!.bind);
+		this.looks = new LookPoses(poses, this.order, rest, chest);
 	}
 
 	/** A clip on this skeleton; `null` when nothing here can move. */
@@ -774,13 +846,20 @@ class CharacterRig {
 		if (!at) return false;
 		to.copy(at);
 		const bone = this.posedBase.has(key) ? key : this.carrier.get(key);
-		if (bone) this.followers.push({ bone, offset: bone === key ? null : this.posedBase.get(bone)!.clone().invert().multiply(at), to });
+		const eye = /^facial_.*_eyeball$/.test(key);
+		if (bone) this.followers.push({ bone, offset: bone === key ? null : this.posedBase.get(bone)!.clone().invert().multiply(at), to, eye });
 		return true;
 	}
 
-	/** Move everything that follows a bone to `seconds` into `motion` (which repeats), or back to the still pose. */
-	move(motion: MotionData | null, seconds = 0) {
+	/**
+	 * Move everything that follows a bone to `seconds` into `motion` (which
+	 * repeats), or back to the still pose. With `look` the head goes on towards
+	 * a viewer there (`viewer`, model space; `null` for straight ahead) for
+	 * `step` seconds. Returns whether the head has arrived.
+	 */
+	move(motion: MotionData | null, seconds = 0, look?: { gaze: Gaze; viewer: THREE.Vector3 | null; step: number }): boolean {
 		const moved = new Map<string, THREE.Matrix4>();
+		const { looks } = this;
 		if (motion && motion.bones === this.order.length) {
 			// The last frame is the first again.
 			const steps = Math.max(1, motion.frames - 1);
@@ -791,6 +870,7 @@ class CharacterRig {
 			const [p, q] = [new THREE.Vector3(), new THREE.Vector3()];
 			const [r, s] = [new THREE.Quaternion(), new THREE.Quaternion()];
 			const used = new Set(this.followers.map((f) => f.bone));
+			if (looks) for (const bone of [looks.chest, ...JOINTS]) used.add(bone);
 			this.order.forEach((bone, i) => {
 				if (!used.has(bone)) return;
 				p.fromArray(motion.data, from + i * 7).lerp(q.fromArray(motion.data, to + i * 7), at - frame);
@@ -798,10 +878,60 @@ class CharacterRig {
 				moved.set(bone, new THREE.Matrix4().compose(p, r, IDENTITY_SCALE));
 			});
 		}
-		for (const f of this.followers) {
-			f.to.copy(moved.get(f.bone) ?? this.posedBase.get(f.bone)!);
-			if (f.offset) f.to.multiply(f.offset);
+		const at = (bone: string) => moved.get(bone) ?? this.posedBase.get(bone)!;
+		let arrived = true;
+		let eyes = 0;
+		if (looks && look) {
+			let target: Angles | null = null;
+			let by: Angles | null = null;
+			if (look.viewer) {
+				const chest = new THREE.Quaternion().setFromRotationMatrix(at(looks.chest));
+				target = looks.angles(chest, look.viewer.clone().sub(new THREE.Vector3().setFromMatrixPosition(at('head'))));
+				// From where the motion has the head on the whole, so its nods stay nods.
+				const facing = this.facingIn(looks, motion);
+				by = headShare({ yaw: target.yaw - facing.yaw, pitch: target.pitch - facing.pitch });
+			}
+			arrived = look.gaze.follow(by, target, look.step);
+			eyes = look.gaze.eyes;
+			if (look.gaze.head.yaw || look.gaze.head.pitch) {
+				const turned = looks.turn(at, look.gaze.head);
+				const by = new Map(JOINTS.map((j) => [j, turned[j].clone().multiply(at(j).clone().invert())]));
+				for (const bone of new Set(this.followers.map((f) => f.bone).concat('head'))) {
+					const joint = this.onNeck.get(bone);
+					// The joints themselves too, once nothing asks for them any more.
+					if (joint) moved.set(bone, by.get(joint)!.clone().multiply(at(bone)));
+				}
+			}
 		}
+		for (const f of this.followers) {
+			f.to.copy(at(f.bone));
+			if (f.offset) f.to.multiply(f.offset);
+			if (f.eye && eyes && looks && look?.viewer) f.to.premultiply(looks.eye(at('head'), new THREE.Vector3().setFromMatrixPosition(f.to), look.viewer, eyes));
+		}
+		return arrived;
+	}
+
+	/** Where the head faces on average over a motion, or in the still pose. */
+	private facingIn(looks: LookPoses, motion: MotionData | null): Angles {
+		const known = this.facing.get(motion);
+		if (known) return known;
+		const sum = { yaw: 0, pitch: 0 };
+		const [chest, head] = [looks.chest, 'head'].map((b) => this.order.indexOf(b));
+		const moves = motion && motion.bones === this.order.length ? motion : null;
+		const frames = moves?.frames ?? 1;
+		for (let i = 0; i < frames; i++) {
+			const at = (bone: number) =>
+				moves
+					? new THREE.Quaternion().fromArray(moves.data, (i * moves.bones + bone) * 7 + 3)
+					: new THREE.Quaternion().setFromRotationMatrix(this.posedBase.get(this.order[bone])!);
+			const { yaw, pitch } = looks.direction(at(chest), at(head));
+			sum.yaw += yaw / frames;
+			sum.pitch += pitch / frames;
+		}
+		// Only the one that plays and the still pose come back.
+		this.facing.clear();
+		this.facing.set(motion, sum);
+		return sum;
 	}
 
 	/** The posed model-space matrix of a bone (base or added); `null` if unknown. */
@@ -926,6 +1056,19 @@ interface Face {
 	shapes: MeshShape[];
 	field: FaceField;
 }
+
+function joined(parts: Uint32Array[]): Uint32Array<ArrayBuffer> {
+	const all = new Uint32Array(parts.reduce((n, p) => n + p.length, 0));
+	let at = 0;
+	for (const p of parts) {
+		all.set(p, at);
+		at += p.length;
+	}
+	return all;
+}
+
+/** Metres; hair no larger than this (lashes, brows) casts no shadow. */
+const HAIR_SIZE = 0.09;
 
 async function buildItem(
 	lib: Library,
@@ -1209,8 +1352,18 @@ async function buildModel(
 	const single = subs.length === 1 && !subs[0].name ? subs[0] : null;
 	const materialCache = new Map<number, Promise<THREE.Material | null>>();
 	let skipped = 0;
+	// One mesh for all that share a node and a material: an undersuit comes in
+	// some 90 submeshes of eight materials, each drawn once for every lamp.
+	const drawn = new Map<string, { sm: (typeof info.submeshes)[number]; parts: Uint32Array[] }>();
 	for (const sm of info.submeshes) {
 		if (sm.zone != null && hidden.includes(sm.zone)) continue;
+		const key = `${sm.node}|${single ? 0 : sm.material}`;
+		const part = indices.subarray(sm.first_index, sm.first_index + sm.index_count);
+		const same = drawn.get(key);
+		if (same) same.parts.push(part);
+		else drawn.set(key, { sm, parts: [part] });
+	}
+	for (const { sm, parts } of drawn.values()) {
 		const sub = single ?? subs[sm.material];
 		const id = single ? 0 : sm.material;
 		if (!materialCache.has(id)) {
@@ -1218,15 +1371,15 @@ async function buildModel(
 		}
 		const material = await materialCache.get(id)!;
 		if (!material) {
-			skipped++;
+			skipped += parts.length;
 			continue;
 		}
 		const g = new THREE.BufferGeometry();
 		for (const [k, a] of Object.entries(geomAttrs)) g.setAttribute(k, a);
-		let own = indices.subarray(sm.first_index, sm.first_index + sm.index_count);
+		let own = parts.length > 1 ? joined(parts) : parts[0];
 		if (softEdges.has(material)) own = outwards(geomAttrs.position.array as Float32Array, own);
 		g.setIndex(new THREE.BufferAttribute(own, 1));
-		// The submesh's own bounds: three would take the whole shared buffer's,
+		// The mesh's own bounds: three would take the whole shared buffer's,
 		// which defeats frustum culling and instance culling.
 		g.boundingBox = indexedBox(geomAttrs.position.array as Float32Array, own);
 		g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
@@ -1244,6 +1397,8 @@ async function buildModel(
 				mesh = new THREE.Mesh(g, layer);
 			}
 			mesh.name = sub?.name ?? `sub${sm.material}`;
+			const caster = hairCasters.get(layer);
+			if (caster && g.boundingSphere!.radius > HAIR_SIZE) mesh.customDepthMaterial = caster;
 			// Brows come with a coat under them; hair hangs over both.
 			if (layer !== material) mesh.renderOrder = subs.some((x) => x.features.includes('HAIR_COAT')) ? BLEND_ORDER.brows : BLEND_ORDER.hair;
 			else if (layer.userData.onSkin) mesh.renderOrder = BLEND_ORDER.onSkin;

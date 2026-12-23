@@ -101,6 +101,9 @@
 		const stage = STAGES.find((s) => s.name === stageName.value) ?? null;
 		cell?.setStage(stage).catch((e) => (error = `This scene cannot be shown: ${e}`));
 	});
+	/** Whether the character looks at the viewer; a mannequin never does. */
+	const looksAtMe = storedValue('try-on.look', true, (v): v is boolean => typeof v === 'boolean');
+	$effect(() => cell?.lookAtViewer(looksAtMe.value));
 	const LIGHTS = { lightScale: 2, ambient: 0.15, toneMap: 'linear' as const, rimScale: 1, env: 2 };
 
 	function childrenOf(n: InventoryNode): ChildSpec[] {
@@ -520,6 +523,19 @@
 					onchange={(v) => (stageName.value = v)}
 				/>
 			</section>
+			{#if figure === 'character'}
+				<section class="grid gap-3">
+					<h3 class="font-medium">Looks</h3>
+					<Segmented
+						options={[
+							{ value: 'viewer', label: 'At me' },
+							{ value: 'ahead', label: 'Ahead' }
+						]}
+						value={looksAtMe.value ? 'viewer' : 'ahead'}
+						onchange={(v) => (looksAtMe.value = v === 'viewer')}
+					/>
+				</section>
+			{/if}
 			<RenderLog lines={log} {error} />
 		</div>
 	{/snippet}

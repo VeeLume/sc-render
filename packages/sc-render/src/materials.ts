@@ -1105,7 +1105,8 @@ async function hair(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<
 	const defines = [coat ? '#define SC_COAT' : '', idMap ? '#define SC_HAIR_ID' : ''].filter(Boolean).join('\n');
 	const compile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
 		Object.assign(shader.uniforms, uniforms);
-		shader.vertexShader = shader.vertexShader
+		const bias = 'spotLightShadows[ i ].shadowNormalBias';
+		shader.vertexShader = patchChunk(shader.vertexShader, 'shadowmap_vertex', bias, `( ${bias} + ${HAIR_SHADOW_LIFT} )`)
 			.replace('#include <common>', '#include <common>\nattribute vec4 scColor;\n// How far along the strand, and twice how open it lies.\nvarying vec3 vStrand;\nvarying vec2 vHairUv;\nattribute vec3 scAlong;\nvarying vec3 vAlong;')
 			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvStrand = scColor.rgb;\nvHairUv = uv;')
 			.replace(
@@ -1259,8 +1260,27 @@ float roughnessFactor = hairRough;`
 	const solid = layer({ alphaTest: 0.6, alphaToCoverage: true });
 	solid.defines = { ...solid.defines, SC_SOLID: '' };
 	softEdges.set(solid, layer({ alphaTest: 0.02, transparent: true, depthWrite: false }));
+	hairCasters.set(solid, hairCaster());
 	return solid;
 }
+
+/** What draws a hair's shadow, by its material. For hair on the head: lashes and brows lie too close. */
+export const hairCasters = new WeakMap<THREE.Material, THREE.MeshDepthMaterial>();
+
+/** Strands into a shadow map, as many of their points as their opacity: between them light comes through. */
+function hairCaster(): THREE.MeshDepthMaterial {
+	const m = new THREE.MeshDepthMaterial();
+	m.customProgramCacheKey = () => 'hair-caster';
+	m.onBeforeCompile = (shader) => {
+		shader.fragmentShader = shader.fragmentShader
+			.replace('#include <alphamap_fragment>', 'diffuseColor.a = pow( texture2D( alphaMap, vAlphaMapUv ).r, 2.0 / 3.0 );')
+			.replace('#include <alphatest_fragment>', 'if ( diffuseColor.a < fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) ) discard;');
+	};
+	return m;
+}
+
+/** How far off the hair its shadows are looked up, in cell units: `hairShading` has its own shade within the hair. */
+const HAIR_SHADOW_LIFT = '0.008';
 
 /** Where a tattoo or makeup picture lies on the skin: a grid of 8 x 8 tiles. */
 const tilesOf = (v: ReturnType<typeof valuesOf>, prefix: string) =>
@@ -1288,7 +1308,7 @@ void RE_Direct_Skin( const in IncidentLight directLight, const in vec3 geometryP
 #define RE_Direct RE_Direct_Skin`;
 
 /** How far off the skin its shadows are looked up, in cell units (a figure is about 1 tall). */
-const SKIN_SHADOW_LIFT = '0.006';
+const SKIN_SHADOW_LIFT = '0.001';
 
 /** The skin's colour, step by step as the game's shader builds it. */
 const SKIN_GLSL = `
@@ -1412,7 +1432,9 @@ async function skin(lib: Library, s: SubMaterialInfo, look?: PartLook): Promise<
 	]);
 	const layers = painted.map((n, i) => ({ n, mask: masks[i] })).filter((l) => l.mask);
 
-	const m = new THREE.MeshPhysicalMaterial({ color: color(s.diffuse), metalness: 0, roughness: 1 });
+	// The side in the light casts the shadow: by three's default, the side away
+	// from it, the underside of the jaw would still be lit.
+	const m = new THREE.MeshPhysicalMaterial({ color: color(s.diffuse), metalness: 0, roughness: 1, shadowSide: THREE.FrontSide });
 	m.map = map ?? WHITE;
 	m.normalMap = normal;
 	const defines = [

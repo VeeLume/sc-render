@@ -32,6 +32,13 @@ const MALE: Figure = Figure {
     head: "d368556e-efc4-440f-96d1-4f137dd1b098",
 };
 
+/// Whether an actor is one of the two shop mannequins.
+pub(crate) fn is_mannequin(actor: Guid) -> bool {
+    [FEMALE, MALE]
+        .iter()
+        .any(|f| f.actor.parse().is_ok_and(|a: Guid| a == actor))
+}
+
 /// `Head_Eyes_Mannequin`.
 const EYES: &str = "b4649671-b4d7-47b4-9c92-0c5412fded17";
 /// `mannequin_undersuit`, for either body.

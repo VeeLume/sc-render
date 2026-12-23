@@ -55,6 +55,12 @@ patch(
 #ifdef STANDARD
 	float scRoughness = material.roughness;
 	float scAway;
+	// Bumps finer than a pixel sparkle: where the surface turns much from one to
+	// the next, its highlights are wider instead (Tokuyoshi and Kaplanyan). The
+	// game smooths them over several frames.
+	vec3 scTurnX = dFdx( geometryNormal );
+	vec3 scTurnY = dFdy( geometryNormal );
+	float scSmoothed = sqrt( sqrt( min( 1.0, pow4( scRoughness ) + min( 0.5 * ( dot( scTurnX, scTurnX ) + dot( scTurnY, scTurnY ) ), 0.18 ) ) ) );
 #endif`
 );
 for (const [kind, light] of [
@@ -73,8 +79,11 @@ for (const [kind, light] of [
 		${kind === 'SPOT' ? 'directLight.color *= scInClip( geometryPosition );' : ''}
 		#ifdef STANDARD
 			scAway = length( ${light}.position - geometryPosition );
-			if ( ${light}.decay < 0.0 && - ${light}.decay < scAway )
-				material.roughness = sqrt( min( 1.0, scRoughness * scRoughness - ${light}.decay / ( 3.0 * scAway ) ) );
+			if ( ${light}.decay < 0.0 ) {
+				material.roughness = scSmoothed;
+				if ( - ${light}.decay < scAway )
+					material.roughness = sqrt( min( 1.0, scSmoothed * scSmoothed - ${light}.decay / ( 3.0 * scAway ) ) );
+			}
 		#endif`;
 	THREE.ShaderChunk.lights_fragment_begin =
 		before + start + loop.replace(info, sized).replace(call, (line) => `${line}\n#ifdef STANDARD\nmaterial.roughness = scRoughness;\n#endif`);
@@ -122,7 +131,7 @@ patch(
 			if ( z < shadowCoord.z - away / spread ) { casters += z; found += 1.0; }
 		}
 		if ( found < 0.5 ) return 1.0;
-		float width = clamp( spread * ( shadowCoord.z - casters / found ), 1.0 / shadowMapSize.x, reach );
+		float width = clamp( spread * ( shadowCoord.z - casters / found ), 2.5 / shadowMapSize.x, reach );
 		float lit = 0.0;
 		for ( int i = 0; i < 32; i ++ ) {
 			float away = width * sqrt( ( float( i ) + 0.5 ) / 32.0 );

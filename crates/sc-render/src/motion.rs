@@ -1,8 +1,33 @@
 //! Playing animations on a skeleton, one laid over another.
 
-use sc_extract::{AnimationClip, Pose, Skeleton};
+use sc_extract::{AnimationClip, AnimationClips, Pose, Skeleton};
 
 use crate::Motion;
+
+/// A `.aim` file, one pose per frame: a `.caf` but for the names of its chunks,
+/// which `sc-extract` does not know.
+pub(crate) fn read_look_poses(mut file: Vec<u8>) -> crate::Result<Option<AnimationClip>> {
+    name_as_caf(&mut file);
+    Ok(AnimationClips::parse(&file)?.clips.into_iter().next())
+}
+
+fn name_as_caf(file: &mut [u8]) {
+    // Info and clip, as in the `.aim` and in the `.caf`.
+    const NAMES: [(u32, u32); 2] = [(0x1BBC_4103, 0x4733_C6ED), (0xF5C6_EB5B, 0xA949_6CB5)];
+    let word = |file: &[u8], at: usize| {
+        let bytes = file.get(at..at + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let chunks = word(file, 8).unwrap_or(0) as usize;
+    let table = word(file, 12).unwrap_or(0) as usize;
+    // Entries of 16 bytes, the name first.
+    for at in (0..chunks.min(16)).map(|i| table + i * 16) {
+        let name = word(file, at);
+        if let Some((_, caf)) = NAMES.iter().find(|(aim, _)| Some(*aim) == name) {
+            file[at..at + 4].copy_from_slice(&caf.to_le_bytes());
+        }
+    }
+}
 
 /// Whether a clip poses only part of the body and leaves the legs to another.
 /// One that adds to a pose does not count: it is made for the game's stand, and
@@ -163,6 +188,33 @@ mod tests {
                 positions: Vec::new(),
             }],
         }
+    }
+
+    #[test]
+    fn look_poses_are_named_like_a_clip() {
+        let words = |w: &[u32]| w.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let mut file = words(&[
+            0x6F76_6923,
+            0x900,
+            2,
+            16, // `#ivo`, version, chunks, where they are listed
+            0x1BBC_4103,
+            0x901,
+            48,
+            0, // info
+            0xF5C6_EB5B,
+            0x900,
+            64,
+            0,           // clip
+            0x1BBC_4103, // not a name
+        ]);
+        name_as_caf(&mut file);
+        let word = |i: usize| u32::from_le_bytes(file[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!(
+            [word(4), word(8), word(12)],
+            [0x4733_C6ED, 0xA949_6CB5, 0x1BBC_4103]
+        );
+        name_as_caf(&mut [0; 5]);
     }
 
     #[test]

@@ -11,6 +11,8 @@ use sc_items_visuals::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::outfit::is_mannequin;
+
 /// An item to draw in one cell.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -32,6 +34,10 @@ pub struct SceneItem {
     pub clip: Option<String>,
     /// The animations a character can play in a loop; empty for anything else.
     pub motions: Vec<SceneMotion>,
+    /// The poses a character turns its head with, one frame per direction, for
+    /// [`Assets::motion`](crate::Assets::motion); `None` for a mannequin and
+    /// anything else.
+    pub look: Option<String>,
     /// What could not be resolved (shown in the log).
     pub notes: Vec<String>,
 }
@@ -253,6 +259,10 @@ impl SceneItem {
             } else {
                 Vec::new()
             },
+            look: (scene.is_character() && !scene.root.item.is_some_and(is_mannequin))
+                .then(|| scene.root.skeleton.as_deref().and_then(look_poses))
+                .flatten()
+                .map(str::to_string),
             notes,
         }
     }
@@ -294,6 +304,19 @@ pub(crate) fn idle_clip(skeleton: &str) -> Option<&'static str> {
         Some(
             "animations/characters/human/female_v2/pu_char_customizer/pu_char_custom_idle_f_01.caf",
         )
+    } else {
+        None
+    }
+}
+
+/// The look poses that turn only neck and head: seven directions from the
+/// figure's right to its left, looking up, level and down.
+fn look_poses(skeleton: &str) -> Option<&'static str> {
+    let s = skeleton.to_ascii_lowercase();
+    if s.ends_with("bhm_skeleton_v7.chr") {
+        Some("animations/characters/human/male_v7/look_poses/nw_neck_only_lookposes.aim")
+    } else if s.ends_with("bhf_skeleton_v2.chr") {
+        Some("animations/characters/human/female_v2/look_poses/nw_neck_only_lookposes.aim")
     } else {
         None
     }
@@ -483,6 +506,7 @@ mod tests {
             grid: None,
             clip: None,
             motions: Vec::new(),
+            look: None,
             notes: Vec::new(),
         };
         cell.dress(&garments(&[

@@ -69,7 +69,8 @@ export interface RenderSource {
 	pose?(skeleton: string, clip: string): Promise<BoneInfo[]>;
 	/**
 	 * A whole animation (`SceneItem.motions`) on a skeleton, with `over` laid
-	 * on top for the upper body. Characters stand still on a source without it.
+	 * on top for the upper body, or the poses of `SceneItem.look`, one per
+	 * frame. Characters stand still and look ahead on a source without it.
 	 */
 	motion?(skeleton: string, clip: string, over?: string | null): Promise<MotionData>;
 	/**
@@ -112,6 +113,7 @@ export class Library {
 	private readonly materials = new Map<string, Promise<MaterialInfo | null>>();
 	private latestMotion: { key: string; data: Promise<MotionData | null> } | null = null;
 	private readonly skeletons = new Map<string, Promise<BoneInfo[]>>();
+	private readonly looks = new Map<string, Promise<MotionData | null>>();
 	private readonly textures = new Map<string, Promise<THREE.DataTexture | null>>();
 	private lut: Promise<THREE.Data3DTexture | null> | undefined;
 
@@ -128,6 +130,7 @@ export class Library {
 		this.textures.clear();
 		this.materials.clear();
 		this.skeletons.clear();
+		this.looks.clear();
 		this.lut = undefined;
 	}
 
@@ -182,6 +185,16 @@ export class Library {
 			});
 		}
 		return this.latestMotion.data;
+	}
+
+	/** The poses a character turns its head with (`SceneItem.look`), one per frame; `null` if missing. */
+	lookPoses(skeleton: string, path: string): Promise<MotionData | null> {
+		return cached(this.looks, `${skeleton}|${path}`.toLowerCase(), () =>
+			(this.source.motion?.(skeleton, path) ?? Promise.resolve(null)).catch((e) => {
+				console.warn('look poses', path, e);
+				return null;
+			})
+		);
 	}
 
 	/** A decoded texture with its stored mip chain, repeating; `null` if missing. */
