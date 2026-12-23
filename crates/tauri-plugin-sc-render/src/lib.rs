@@ -49,7 +49,7 @@ use sc_render::{
 };
 use tauri::http::{Request, Response, StatusCode};
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
+use tauri::{AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 
 pub use sc_render;
 
@@ -245,26 +245,43 @@ impl<R: Runtime, T: Manager<R>> ScRenderExt<R> for T {
 
 /// Load a geometry file; its buffer is then served at `scr://localhost/model`.
 #[tauri::command]
-async fn load_model(
-    state: State<'_, RenderState>,
+async fn load_model<R: Runtime>(
+    app: AppHandle<R>,
     path: String,
     level: Option<u8>,
     install: Option<String>,
 ) -> Result<ModelInfo, String> {
-    let assets = state.requested(install.as_deref())?;
     let level = level.unwrap_or(0);
-    let p = path.clone();
-    let model = tauri::async_runtime::spawn_blocking(move || assets.model_level(&p, level))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
     let served = if level == 0 {
-        path
+        path.clone()
     } else {
         format!("{path}@{level}")
     };
-    state.store(buffer_key(install.as_deref(), &served), model.buffer);
+    let key = buffer_key(install.as_deref(), &served);
+    let model = read(&app, install, move |a| {
+        a.model_level(&path, level).map_err(text)
+    })
+    .await?;
+    app.sc_render().store(key, model.buffer);
     Ok(model.info)
+}
+
+/// Run `job` on the named install, off the threads that serve every command:
+/// opening one alone can take seconds.
+async fn read<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    install: Option<String>,
+    job: impl FnOnce(&Assets) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let app = app.clone();
+    let work = move || job(&*app.sc_render().requested(install.as_deref())?);
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(text)?
+}
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
 }
 
 /// Build a ship's hologram; its buffer is then served at `scr://localhost/model`.
@@ -275,31 +292,24 @@ async fn load_model(
 #[tauri::command]
 async fn load_holo<R: Runtime>(
     webview: tauri::Webview<R>,
-    state: State<'_, RenderState>,
     root: ScenePart,
     request: Option<HoloRequest>,
     shared: Option<bool>,
     install: Option<String>,
 ) -> Result<HoloInfo, String> {
-    let assets = state.requested(install.as_deref())?;
-    let id = format!("holo:{}", state.holos.fetch_add(1, Ordering::Relaxed));
+    let app = webview.app_handle().clone();
+    let holos = &app.sc_render().holos;
+    let id = format!("holo:{}", holos.fetch_add(1, Ordering::Relaxed));
     let tag = id.clone();
     let shared = shared.unwrap_or(false);
-    let (mut info, served) = tauri::async_runtime::spawn_blocking(move || {
-        build_holo(
-            &webview,
-            &assets,
-            &root,
-            &request.unwrap_or_default(),
-            &tag,
-            shared,
-        )
+    let (mut info, served) = read(&app, install, move |assets| {
+        let request = request.unwrap_or_default();
+        build_holo(&webview, assets, &root, &request, &tag, shared)
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     info.path = id;
     if let Some(buffer) = served {
-        state.store(info.path.clone(), buffer);
+        app.sc_render().store(info.path.clone(), buffer);
     }
     Ok(info)
 }
@@ -313,7 +323,7 @@ fn build_holo<R: Runtime>(
     request: &HoloRequest,
     id: &str,
     shared: bool,
-) -> (HoloInfo, Option<Vec<u8>>) {
+) -> Result<(HoloInfo, Option<Vec<u8>>), String> {
     let mut fallback = Vec::new();
     let mut memory = None;
     let mut failure = None;
@@ -337,14 +347,15 @@ fn build_holo<R: Runtime>(
         match m.post(webview, id) {
             Ok(()) => {
                 info.shared = true;
-                return (info, None);
+                return Ok((info, None));
             }
-            Err((e, bytes)) => {
+            Err((e, Some(bytes))) => {
                 info.notes.push(format!(
                     "holo: shared buffer failed ({e}), using the scheme"
                 ));
-                return (info, Some(bytes));
+                return Ok((info, Some(bytes)));
             }
+            Err((e, None)) => return Err(format!("holo: its shared buffer is lost ({e})")),
         }
     }
     if let Some(e) = failure {
@@ -352,7 +363,7 @@ fn build_holo<R: Runtime>(
             "holo: shared buffer failed ({e}), using the scheme"
         ));
     }
-    (info, Some(fallback))
+    Ok((info, Some(fallback)))
 }
 
 /// WebView2 shared buffers: memory the page maps, so a big hologram never
@@ -414,12 +425,13 @@ mod shared {
         }
 
         /// Post it to the page, tagged `{ "scRender": id }`, and let go of
-        /// our side. On failure, a copy of the bytes for the scheme.
+        /// our side. On failure, a copy of the bytes for the scheme, unless
+        /// the webview went away with them.
         pub fn post<R: Runtime>(
             self,
             webview: &tauri::Webview<R>,
             id: &str,
-        ) -> Result<(), (String, Vec<u8>)> {
+        ) -> Result<(), (String, Option<Vec<u8>>)> {
             let tag = HSTRING::from(format!("{{\"scRender\":\"{id}\"}}"));
             let (start, len) = (self.start as usize, self.len);
             // SAFETY: the mapping is still ours, `post` has not run.
@@ -441,25 +453,15 @@ mod shared {
                             PCWSTR(tag.0.as_ptr()),
                         )
                 })();
-                match posted {
-                    Ok(()) => {
-                        // The page holds its own view; ours can go.
-                        // SAFETY: as above.
-                        let _ = done.send(
-                            unsafe { memory.buffer.Close() }
-                                .map_err(|e| (e.to_string(), Vec::new())),
-                        );
-                    }
-                    Err(e) => {
-                        let bytes = copy();
-                        // SAFETY: as above.
-                        let _ = unsafe { memory.buffer.Close() };
-                        let _ = done.send(Err((e.to_string(), bytes)));
-                    }
-                }
+                let sent = posted.map_err(|e| (e.to_string(), Some(copy())));
+                // Posted, the page holds its own view, and ours can go
+                // whatever this says.
+                // SAFETY: as above.
+                let _ = unsafe { memory.buffer.Close() };
+                let _ = done.send(sent);
             });
-            sent.map_err(|e| (e.to_string(), Vec::new()))?;
-            result.recv().map_err(|e| (e.to_string(), Vec::new()))?
+            sent.map_err(|e| (e.to_string(), None))?;
+            result.recv().map_err(|e| (e.to_string(), None))?
         }
     }
 
@@ -492,7 +494,7 @@ mod shared {
             self,
             _: &tauri::Webview<R>,
             _: &str,
-        ) -> Result<(), (String, Vec<u8>)> {
+        ) -> Result<(), (String, Option<Vec<u8>>)> {
             unreachable!("no shared memory off Windows")
         }
     }
@@ -500,16 +502,12 @@ mod shared {
 
 /// A `.chr` skeleton's bones.
 #[tauri::command]
-async fn load_skeleton(
-    state: State<'_, RenderState>,
+async fn load_skeleton<R: Runtime>(
+    app: AppHandle<R>,
     path: String,
     install: Option<String>,
 ) -> Result<Vec<BoneInfo>, String> {
-    let assets = state.requested(install.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || assets.skeleton(&path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    read(&app, install, move |a| a.skeleton(&path).map_err(text)).await
 }
 
 /// Whether the calling window is on the desktop, neither minimised nor hidden.
@@ -522,45 +520,39 @@ async fn window_shown<R: Runtime>(window: tauri::Window<R>) -> Result<bool, Stri
 
 /// A skeleton's bones at the first frame of an animation.
 #[tauri::command]
-async fn load_pose(
-    state: State<'_, RenderState>,
+async fn load_pose<R: Runtime>(
+    app: AppHandle<R>,
     skeleton: String,
     clip: String,
     install: Option<String>,
 ) -> Result<Vec<BoneInfo>, String> {
-    let assets = state.requested(install.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || assets.pose(&skeleton, &clip))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    read(&app, install, move |a| {
+        a.pose(&skeleton, &clip).map_err(text)
+    })
+    .await
 }
 
 /// A `.mtl` file (extension optional).
 #[tauri::command]
-async fn load_material(
-    state: State<'_, RenderState>,
+async fn load_material<R: Runtime>(
+    app: AppHandle<R>,
     path: String,
     install: Option<String>,
 ) -> Result<MaterialInfo, String> {
-    let assets = state.requested(install.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || assets.material(&path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    read(&app, install, move |a| a.material(&path).map_err(text)).await
 }
 
 /// What an object container places: its models and lamps.
 #[tauri::command]
-async fn load_container(
-    state: State<'_, RenderState>,
+async fn load_container<R: Runtime>(
+    app: AppHandle<R>,
     path: String,
     install: Option<String>,
 ) -> Result<ContainerScene, String> {
-    let assets = state.requested(install.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || assets.container_scene(&path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    read(&app, install, move |a| {
+        a.container_scene(&path).map_err(text)
+    })
+    .await
 }
 
 /// The `scr` scheme handler; decoding runs off the webview thread.
@@ -626,5 +618,18 @@ mod tests {
             Some(vec![1])
         );
         assert_eq!(state.take_buffer(&buffer_key(None, "a.cga")), None);
+    }
+
+    #[test]
+    fn a_buffer_waits_for_every_load_and_no_longer_than_evict() {
+        let state = RenderState::default();
+        state.store("a".into(), vec![1]);
+        state.store("a".into(), vec![1]);
+        assert_eq!(state.take_buffer("a"), Some(vec![1]));
+        assert_eq!(state.take_buffer("a"), Some(vec![1]));
+        assert_eq!(state.take_buffer("a"), None);
+        state.store("a".into(), vec![1]);
+        state.evict();
+        assert_eq!(state.take_buffer("a"), None);
     }
 }

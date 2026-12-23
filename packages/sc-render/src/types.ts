@@ -254,7 +254,7 @@ level: number;
 /**
  * The `.mtl` the geometry names (bare names resolved next to it).
  */
-material: string | null; vertex_count: number; index_count: number; positions_offset: number; normals_offset: number | null; tangents_offset: number | null; uvs_offset: number | null; colors_offset: number | null; 
+material: string | null; vertex_count: number; index_count: number; positions_offset: number; normals_offset: number | null; uvs_offset: number | null; colors_offset: number | null; 
 /**
  * Skinning: per vertex the four strongest of up to eight influences,
  * indices into the `.skin`'s own bone list.

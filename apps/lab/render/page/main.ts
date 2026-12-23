@@ -113,7 +113,7 @@ async function guidOf(item: string): Promise<string> {
 	return hit.guid;
 }
 
-async function sceneOf(k: Case, shape: number): Promise<{ scene: sc.SceneItem; looks?: sc.Looks }> {
+async function sceneOf(k: Case, shape: number, log: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks }> {
 	const body = k.body ?? 'Female';
 	if (k.sphere) return { scene: sphere(k.sphere) };
 	if (k.item) return { scene: await command('item_scene', { guid: await guidOf(k.item), body }) };
@@ -130,7 +130,8 @@ async function sceneOf(k: Case, shape: number): Promise<{ scene: sc.SceneItem; l
 		character = { port: '', guid: node.guid!, children: attached(node) };
 		const [file] = await command<{ path: string }[]>('character_files');
 		if (file) {
-			const { parts } = await command<{ parts: sc.PartLook[] }>('character_look', { path: file.path });
+			const { parts, notes } = await command<{ parts: sc.PartLook[]; notes: string[] }>('character_look', { path: file.path });
+			log.push(...notes);
 			looks = new Map(parts.map((p) => [p.item, p]));
 		}
 	}
@@ -146,7 +147,7 @@ async function showCell(k: Case, log: string[]) {
 	const [width, height] = k.size ?? [800, 800];
 	const stage = k.stage ? sc.STAGES.find((s) => s.name.toLowerCase().includes(k.stage!.toLowerCase())) : null;
 	if (stage === undefined) throw new Error(`no stage: ${k.stage}`);
-	const { scene, looks } = await sceneOf(k, width / height);
+	const { scene, looks } = await sceneOf(k, width / height, log);
 	const view = (cell ??= new sc.Cell(canvas(), spheresOnly ? madeUp : source));
 	view.lookAtViewer(k.look ?? true);
 	view.hold(k.time ?? 0);
@@ -206,7 +207,7 @@ async function shot(k: Case) {
 			ms: Math.round(performance.now() - start),
 			stats: view.stats(),
 			frame: k.frames ? time(view, k.frames) : undefined,
-			errors: log.filter((l) => /shader error|not drawn/.test(l)),
+			errors: log.filter((l) => /shader error|not drawn|^face:/.test(l)),
 			log
 		};
 	} catch (e) {

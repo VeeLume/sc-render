@@ -189,20 +189,27 @@ impl Assets {
         let mut material_paths = BTreeMap::new();
         materials_of(root, &meshes, &mut material_paths);
         let paths: Vec<(&String, &String)> = material_paths.iter().collect();
-        let read = across_cores(&paths, |(_, path)| self.material(path).ok());
-        let materials: HashMap<String, MaterialInfo> = paths
-            .iter()
-            .zip(read)
-            .filter_map(|((key, _), m)| Some((key.to_string(), m?)))
-            .collect();
+        let read = across_cores(&paths, |(_, path)| self.material(path));
+        let mut materials = HashMap::with_capacity(paths.len());
+        for ((key, path), result) in paths.iter().zip(read) {
+            match result {
+                Ok(m) => {
+                    materials.insert(key.to_string(), m);
+                }
+                Err(e) => notes.push(format!("{path}: material not read ({e})")),
+            }
+        }
 
         let paths: Vec<(&String, &&str)> = files.skeletons.iter().collect();
-        let read = across_cores(&paths, |(_, path)| self.skeleton(path).unwrap_or_default());
-        let skeletons: HashMap<String, Vec<BoneInfo>> = paths
-            .iter()
-            .zip(read)
-            .map(|((key, _), bones)| (key.to_string(), bones))
-            .collect();
+        let read = across_cores(&paths, |(_, path)| self.skeleton(path));
+        let mut skeletons = HashMap::with_capacity(paths.len());
+        for ((key, path), result) in paths.iter().zip(read) {
+            let bones = result.unwrap_or_else(|e| {
+                notes.push(format!("{path}: skeleton not read ({e})"));
+                Vec::new()
+            });
+            skeletons.insert(key.to_string(), bones);
+        }
         let loaded = started.elapsed();
 
         let mut geometries = Vec::new();

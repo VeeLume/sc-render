@@ -55,7 +55,6 @@ function model(): { info: ModelInfo; buffer: ArrayBuffer } {
 		index_count: indices.length,
 		positions_offset: offsets[0],
 		normals_offset: offsets[1],
-		tangents_offset: null,
 		uvs_offset: offsets[2],
 		colors_offset: offsets[3],
 		joints_offset: null,

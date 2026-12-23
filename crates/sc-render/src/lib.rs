@@ -31,9 +31,7 @@ pub use scene::{
 pub use ship::{InteriorBrush, NodePart, ShipScene};
 pub use texture::{Mip, Rgba, TextureKind, Volume};
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 pub use sc_extract;
 use sc_extract::{AssetSource, Material};
@@ -47,15 +45,16 @@ pub enum Error {
     Extract(#[from] sc_extract::Error),
     #[error("texture decode failed: {0}")]
     Decode(String),
+    #[error("no such animation: {0}")]
+    NoAnimation(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// An open install plus decode caches.
+/// An open install. It keeps nothing it has read: the page does.
 pub struct Assets {
     source: AssetSource,
     install: Option<String>,
-    textures: Mutex<HashMap<(String, TextureKind, u32), Arc<Rgba>>>,
 }
 
 impl Assets {
@@ -87,7 +86,6 @@ impl Assets {
         Self {
             source,
             install: None,
-            textures: Mutex::default(),
         }
     }
 
@@ -134,11 +132,8 @@ impl Assets {
     /// place relative to their parent.
     pub fn pose(&self, skeleton: &str, clip: &str) -> Result<Vec<BoneInfo>> {
         let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
-        let clips = sc_extract::AnimationClips::read(&self.source, clip)?;
         let mut pose = sc_extract::Pose::new(&s);
-        if let Some(clip) = clips.clips.first() {
-            pose.apply(clip, 0.0, 1.0);
-        }
+        pose.apply(&self.clip(clip)?, 0.0, 1.0);
         Ok(s.bones
             .into_iter()
             .zip(pose.model_space())
@@ -151,6 +146,17 @@ impl Assets {
             .collect())
     }
 
+    /// An animation file's clip, or the one `#` names in it.
+    fn clip(&self, path: &str) -> Result<sc_extract::AnimationClip> {
+        let (file, name) = path.split_once('#').unwrap_or((path, ""));
+        let clips = sc_extract::AnimationClips::read(&self.source, file)?;
+        let is_it = |c: &sc_extract::AnimationClip| {
+            name.is_empty() || c.name.replace('\\', "/").eq_ignore_ascii_case(name)
+        };
+        let found = clips.clips.into_iter().find(is_it);
+        found.ok_or_else(|| Error::NoAnimation(path.to_string()))
+    }
+
     /// Every frame of an animation (`.caf`) on a skeleton. `over` is laid on
     /// top of it for the upper body, from the lower spine up: the game holds a
     /// lowered rifle that way over whatever the legs do. A clip packed in a
@@ -158,43 +164,30 @@ impl Assets {
     ///
     /// On the two player skeletons the game's stand lies under everything, and
     /// a clip that moves only part of the body plays over the idle; one that adds
-    /// to a pose plays over the stand, which it is made for. On any other, bones the clip leaves out keep their place
-    /// relative to their parent.
+    /// to a pose plays over the stand, which it is made for. On any other, bones
+    /// the clip leaves out keep their place relative to their parent.
     ///
     /// Look poses (`.aim`, [`SceneItem::look`]) come as they are, one frame each.
     pub fn motion(&self, skeleton: &str, clip: &str, over: Option<&str>) -> Result<Motion> {
         let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
         if clip.to_ascii_lowercase().ends_with(".aim") {
             let poses = motion::read_look_poses(self.source.read_data(clip)?)?;
-            return Ok(motion::sample(&s, None, poses.as_ref(), None));
+            let poses = poses.ok_or_else(|| Error::NoAnimation(clip.to_string()))?;
+            return Ok(motion::sample(&s, None, &poses, None));
         }
-        let read = |path: &str| -> Result<Option<sc_extract::AnimationClip>> {
-            let (file, name) = path.split_once('#').unwrap_or((path, ""));
-            let clips = sc_extract::AnimationClips::read(&self.source, file)?;
-            let is_it = |c: &sc_extract::AnimationClip| {
-                name.is_empty() || c.name.replace('\\', "/").eq_ignore_ascii_case(name)
-            };
-            Ok(clips.clips.into_iter().find(is_it))
-        };
-        let stance = match scene::standing_clip(skeleton) {
-            Some(p) => read(p)?,
-            None => None,
-        };
-        let mut base = read(clip)?;
-        let mut top = over.map(read).transpose()?.flatten();
+        let stance = scene::standing_clip(skeleton)
+            .map(|p| self.clip(p))
+            .transpose()?;
+        let mut base = self.clip(clip)?;
+        let mut top = over.map(|p| self.clip(p)).transpose()?;
         if let Some(top) = &mut top {
             motion::keep_upper_body(top, &s);
-        } else if base.as_ref().is_some_and(|c| motion::is_partial(c, &s))
+        } else if motion::is_partial(&base, &s)
             && let Some(idle) = scene::idle_clip(skeleton)
         {
-            top = std::mem::replace(&mut base, read(idle)?);
+            top = Some(std::mem::replace(&mut base, self.clip(idle)?));
         }
-        Ok(motion::sample(
-            &s,
-            stance.as_ref(),
-            base.as_ref(),
-            top.as_ref(),
-        ))
+        Ok(motion::sample(&s, stance.as_ref(), &base, top.as_ref()))
     }
 
     /// A `.mtl` file (authored path, extension optional).
@@ -210,18 +203,9 @@ impl Assets {
 
     /// A texture decoded to RGBA8, its largest mip no wider or taller than
     /// `max_size`.
-    pub fn texture(&self, path: &str, kind: TextureKind, max_size: u32) -> Result<Arc<Rgba>> {
-        let key = (path.to_ascii_lowercase(), kind, max_size);
-        if let Some(hit) = self.textures.lock().expect("cache lock").get(&key) {
-            return Ok(hit.clone());
-        }
+    pub fn texture(&self, path: &str, kind: TextureKind, max_size: u32) -> Result<Rgba> {
         let t = sc_extract::Texture::read(&self.source, path)?;
-        let rgba = Arc::new(texture::decode(&t, kind, max_size)?);
-        self.textures
-            .lock()
-            .expect("cache lock")
-            .insert(key, rgba.clone());
-        Ok(rgba)
+        texture::decode(&t, kind, max_size)
     }
 
     /// The LayerBlend hue-shift lookup table (8 × 8 × 16 RGB): two 8³ colour

@@ -259,7 +259,11 @@ modified: number }
 /**
  * What a character changes on its items, one entry per item that has any.
  */
-export type CharacterLook = { parts: PartLook[] }
+export type CharacterLook = { parts: PartLook[]; 
+/**
+ * What of it could not be read.
+ */
+notes: string[] }
 /**
  * An attached item, as an inventory dump reports it.
  */

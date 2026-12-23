@@ -48,6 +48,13 @@ Nothing here may ship game data: every asset is read from the local install at r
   any type the package consumes.
 - **The package never talks to Tauri directly** except in `src/tauri.ts`. Everything else
   reads through `RenderSource` and the `Library` cache in front of it.
+- **Where a change goes in the package**: `cell.ts` and `ship.ts` are the two views, both opened by
+  `renderer.ts`; `assemble.ts` turns a scene into meshes, `rig.ts` holds the bones, `materials/`
+  one file per shader family, whose head says which of the game's rules it follows. Patch three's
+  shaders with `swap` / `patchChunk`, never a bare `.replace`: they warn when three changed.
+- **Files load side by side, scenes are built in order**: `assemble` asks for everything at once,
+  `Library` reads `AT_ONCE` of them at a time, and `rank` keeps the draw order the same whichever
+  comes first. A ship's interior is loaded when a slice or the X-ray first shows it.
 - **three is pinned to one minor** (peer `>=0.186 <0.187`): the materials patch three's shader
   chunks by source line and warn when a chunk changed. Bumping three means checking those
   warnings in the lab.
@@ -75,7 +82,7 @@ Nothing here may ship game data: every asset is read from the local install at r
   (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's. So are the
   shadow offsets (`SKIN_SHADOW_LIFT`, `HAIR_SHADOW_LIFT`): too large and the shadow under the chin
   goes. Hair on the head casts as many points as its opacity (`hairCasters`).
-- **One mesh per node and material** (`buildItem`): submeshes that share both are joined. Every lamp
+- **One mesh per node and material** (`loadPiece` in `assemble.ts`): submeshes that share both are joined. Every lamp
   with a shadow or picture draws the whole figure again, so draw calls are what a stage costs.
 - **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in
   Rust (`Assets::motion`, `/motion`); `CharacterRig.follow` / `move` carry bones, worn items and
@@ -146,6 +153,8 @@ just render script some.mjs                       # a script of your own against
 at the `sheet.png` it names, not only at the verdicts. All of it stays in `target/render`: it shows
 the game's art and the player's own things, so commit cases, never pictures. `--against` a commit
 takes its TypeScript only; for a change in Rust, `run` before it and compare with that folder.
+To compare times, run a case with `frames` with and without `--of HEAD`, one right after the other:
+times from an earlier hour say how busy the computer was.
 Answers of the catalog are kept until the game or `lab-serve` changes; the first run after that
 takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
 buffers, `window_shown` or the mouse: those still need `just dev`.

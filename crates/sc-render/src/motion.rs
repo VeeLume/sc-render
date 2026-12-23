@@ -128,13 +128,13 @@ fn travel(skeleton: &Skeleton, stance: Option<&AnimationClip>, clip: &AnimationC
 pub(crate) fn sample(
     skeleton: &Skeleton,
     stance: Option<&AnimationClip>,
-    base: Option<&AnimationClip>,
+    base: &AnimationClip,
     top: Option<&AnimationClip>,
 ) -> Motion {
-    let total = total(base.map_or(0.0, length), top.map_or(0.0, length));
-    let fps = base.or(top).map_or(30, |c| u32::from(c.fps.max(1)));
+    let total = total(length(base), top.map_or(0.0, length));
+    let fps = u32::from(base.fps.max(1));
     let steps = (total * fps as f32).round() as u32;
-    let way = base.map_or([0.0; 2], |c| travel(skeleton, stance, c));
+    let way = travel(skeleton, stance, base);
     let mut pose = Pose::new(skeleton);
     let mut data = Vec::with_capacity((steps as usize + 1) * skeleton.bones.len() * Motion::STRIDE);
     for step in 0..=steps {
@@ -147,13 +147,11 @@ pub(crate) fn sample(
         if let Some(stance) = stance {
             pose.apply(stance, 0.0, 1.0);
         }
-        for clip in base.into_iter().chain(top) {
+        for clip in std::iter::once(base).chain(top) {
             pose.apply(clip, frame_at(clip, at, total), 1.0);
         }
         // Part of the way gone in this round of the clip.
-        let gone = base.map_or(0.0, |c| {
-            frame_at(c, at, total) / f32::from(c.last_frame().max(1))
-        });
+        let gone = frame_at(base, at, total) / f32::from(base.last_frame().max(1));
         for bone in pose.model_space() {
             let [x, y, z] = bone.position;
             data.extend([x - way[0] * gone, y - way[1] * gone, z]);
@@ -171,7 +169,7 @@ pub(crate) fn sample(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sc_extract::{BoneChannel, Keyframe};
+    use sc_extract::{Bone, BoneChannel, Keyframe};
 
     fn clip(last: u16) -> AnimationClip {
         AnimationClip {
@@ -215,6 +213,77 @@ mod tests {
             [0x4733_C6ED, 0xA949_6CB5, 0x1BBC_4103]
         );
         name_as_caf(&mut [0; 5]);
+    }
+
+    /// Hips with a leg and a spine on it, an arm on the spine; the bone's
+    /// place is what names it in a clip.
+    fn skeleton() -> Skeleton {
+        let bone = |(i, (name, parent)): (usize, (&str, Option<usize>))| Bone {
+            name: name.to_string(),
+            controller_id: i as u32,
+            parent,
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            local_position: [0.0; 3],
+            local_rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let bones = [
+            ("Hips", None),
+            ("LeftUpLeg", Some(0)),
+            ("Spine1", Some(0)),
+            ("LeftArm", Some(2)),
+        ];
+        Skeleton {
+            bones: bones.into_iter().enumerate().map(bone).collect(),
+        }
+    }
+
+    /// A clip that moves these bones, each to `x` at its last frame.
+    fn moving(bones: &[u32], x: f32) -> AnimationClip {
+        let key = |frame, x| Keyframe {
+            frame,
+            value: [x, 0.0, 0.0],
+        };
+        let mut clip = clip(30);
+        clip.channels = bones
+            .iter()
+            .map(|b| BoneChannel {
+                bone_hash: *b,
+                rotations: Vec::new(),
+                positions: vec![key(0, 0.0), key(30, x)],
+            })
+            .collect();
+        clip
+    }
+
+    #[test]
+    fn a_clip_without_legs_leaves_them_to_another() {
+        let s = skeleton();
+        assert!(is_partial(&moving(&[2, 3], 0.0), &s));
+        assert!(!is_partial(&moving(&[0, 1, 2], 0.0), &s));
+        let adds = AnimationClip {
+            additive: true,
+            ..moving(&[2, 3], 0.0)
+        };
+        assert!(!is_partial(&adds, &s));
+    }
+
+    #[test]
+    fn the_upper_body_is_the_spine_and_what_hangs_on_it() {
+        let mut clip = moving(&[0, 1, 2, 3], 0.0);
+        keep_upper_body(&mut clip, &skeleton());
+        let kept: Vec<u32> = clip.channels.iter().map(|c| c.bone_hash).collect();
+        assert_eq!(kept, [2, 3]);
+    }
+
+    #[test]
+    fn a_walk_stays_on_the_spot_and_a_step_aside_does_not() {
+        let hips_at_the_end = |x| {
+            let m = sample(&skeleton(), None, &moving(&[0], x), None);
+            m.data[(m.frames as usize - 1) * m.bones as usize * Motion::STRIDE]
+        };
+        assert!(hips_at_the_end(2.0).abs() < 1e-5);
+        assert!((hips_at_the_end(0.3) - 0.3).abs() < 1e-5);
     }
 
     #[test]

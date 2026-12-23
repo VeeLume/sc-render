@@ -395,6 +395,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_what_shines_is_a_lamp() {
+        let mut dark = lamp();
+        dark.default.intensity = 0.0;
+        assert!(ContainerLamp::new(&dark).is_none());
+        let ambient = Lamp {
+            kind: ELightType::Ambient,
+            ..lamp()
+        };
+        assert!(ContainerLamp::new(&ambient).is_none());
+    }
+
+    #[test]
+    fn a_lamp_aims_along_x_unless_it_shines_all_around() {
+        // Half a right angle: the bulb's size counts as it is.
+        let spot = ContainerLamp::new(&lamp()).unwrap();
+        assert_eq!(spot.direction, Some([1.0, 0.0, 0.0]));
+        assert!((spot.bulb_radius - 0.05).abs() < 1e-6);
+        let omni = Lamp {
+            kind: ELightType::Omni,
+            ..lamp()
+        };
+        assert_eq!(ContainerLamp::new(&omni).unwrap().direction, None);
+    }
+
     fn lamp() -> Lamp {
         let state = sc_extract::LampState {
             intensity: 1.0,

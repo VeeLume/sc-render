@@ -219,13 +219,18 @@ fn decode_chain(bytes: &[u8], max_size: u32) -> Result<Vec<Mip>> {
         }
         levels.push(next);
     }
+    finish(&mut levels);
+    Ok(levels)
+}
+
+/// Add the levels down to 1 x 1.
+fn finish(levels: &mut Vec<Mip>) {
     while let Some(last) = levels.last()
         && (last.width, last.height) != (1, 1)
     {
         let half = halve(last);
         levels.push(half);
     }
-    Ok(levels)
 }
 
 /// 2 x 2 box filter (edge texels reused for odd sizes).
@@ -267,6 +272,23 @@ mod tests {
         }];
         swap_xy(&mut levels);
         assert_eq!(levels[0].data, [200, 10, 30, 40]);
+    }
+
+    #[test]
+    fn an_odd_size_halves_down_to_one_texel() {
+        // 5 x 3, a value per column.
+        let row = [0u8, 10, 20, 30, 40];
+        let texels = (0..15).flat_map(|i| [row[i % 5], 0, 0, 255]);
+        let mut levels = vec![Mip {
+            width: 5,
+            height: 3,
+            data: texels.collect(),
+        }];
+        finish(&mut levels);
+        let sizes: Vec<_> = levels.iter().map(|m| (m.width, m.height)).collect();
+        assert_eq!(sizes, [(5, 3), (2, 1), (1, 1)]);
+        assert_eq!(levels[1].data, [5, 0, 0, 255, 25, 0, 0, 255]);
+        assert_eq!(levels[2].data, [15, 0, 0, 255]);
     }
 
     #[test]

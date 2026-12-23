@@ -1,7 +1,7 @@
 //! A geometry file packed into one little-endian buffer for GPU upload.
 //!
 //! Layout, each section present only when its `*_offset` is `Some`:
-//! positions `f32 × 3`, normals `f32 × 3`, tangents `f32 × 4`, uvs `f32 × 2`,
+//! positions `f32 × 3`, normals `f32 × 3`, uvs `f32 × 2`,
 //! colours `u8 × 4`, skin joints `u16 × 4` and weights `u8 × 4` (normalised),
 //! then indices `u32`. Every section starts 4-byte aligned.
 
@@ -26,7 +26,6 @@ pub struct ModelInfo {
     pub index_count: u32,
     pub positions_offset: u32,
     pub normals_offset: Option<u32>,
-    pub tangents_offset: Option<u32>,
     pub uvs_offset: Option<u32>,
     pub colors_offset: Option<u32>,
     /// Skinning: per vertex the four strongest of up to eight influences,
@@ -67,63 +66,21 @@ impl Model {
     pub(crate) fn pack(path: &str, g: &MeshGeometry) -> Self {
         let n = g.positions.len();
         let mut buf: Vec<u8> = Vec::new();
-        let section = |buf: &mut Vec<u8>, bytes: &mut dyn FnMut(&mut Vec<u8>)| -> u32 {
-            while !buf.len().is_multiple_of(4) {
-                buf.push(0);
-            }
-            let at = buf.len() as u32;
-            bytes(buf);
-            at
-        };
-        let positions_offset = section(&mut buf, &mut |b| {
-            g.positions
-                .iter()
-                .flatten()
-                .for_each(|f| b.extend(f.to_le_bytes()))
-        });
-        let normals_offset = (g.normals.len() == n).then(|| {
-            section(&mut buf, &mut |b| {
-                g.normals
-                    .iter()
-                    .flatten()
-                    .for_each(|f| b.extend(f.to_le_bytes()))
-            })
-        });
-        let tangents_offset = (g.tangents.len() == n).then(|| {
-            section(&mut buf, &mut |b| {
-                g.tangents
-                    .iter()
-                    .flatten()
-                    .for_each(|f| b.extend(f.to_le_bytes()))
-            })
-        });
-        let uvs_offset = (g.uvs.len() == n).then(|| {
-            section(&mut buf, &mut |b| {
-                g.uvs
-                    .iter()
-                    .flatten()
-                    .for_each(|f| b.extend(f.to_le_bytes()))
-            })
-        });
-        let colors_offset = (g.colors.len() == n)
-            .then(|| section(&mut buf, &mut |b| b.extend(g.colors.iter().flatten())));
+        let positions_offset = section(&mut buf, floats(&g.positions));
+        let normals_offset = (g.normals.len() == n).then(|| section(&mut buf, floats(&g.normals)));
+        let uvs_offset = (g.uvs.len() == n).then(|| section(&mut buf, floats(&g.uvs)));
+        let colors_offset =
+            (g.colors.len() == n).then(|| section(&mut buf, g.colors.iter().flatten().copied()));
         let skin: Option<Vec<([u16; 4], [u8; 4])>> = (g.bone_weights.len() == n)
             .then(|| g.bone_weights.iter().map(strongest_four).collect());
         let joints_offset = skin.as_ref().map(|skin| {
-            section(&mut buf, &mut |b| {
-                skin.iter()
-                    .flat_map(|(j, _)| j)
-                    .for_each(|j| b.extend(j.to_le_bytes()))
-            })
+            let joints = skin.iter().flat_map(|(j, _)| j);
+            section(&mut buf, joints.flat_map(|j| j.to_le_bytes()))
         });
-        let weights_offset = skin.as_ref().map(|skin| {
-            section(&mut buf, &mut |b| {
-                b.extend(skin.iter().flat_map(|(_, w)| w))
-            })
-        });
-        let indices_offset = section(&mut buf, &mut |b| {
-            g.indices.iter().for_each(|i| b.extend(i.to_le_bytes()))
-        });
+        let weights_offset = skin
+            .as_ref()
+            .map(|skin| section(&mut buf, skin.iter().flat_map(|(_, w)| *w)));
+        let indices_offset = section(&mut buf, g.indices.iter().flat_map(|i| i.to_le_bytes()));
         let info = ModelInfo {
             path: path.to_string(),
             level: g.level,
@@ -132,7 +89,6 @@ impl Model {
             index_count: g.indices.len() as u32,
             positions_offset,
             normals_offset,
-            tangents_offset,
             uvs_offset,
             colors_offset,
             joints_offset,
@@ -162,6 +118,18 @@ impl Model {
         };
         Self { info, buffer: buf }
     }
+}
+
+/// Append `bytes` at the next multiple of four and tell where.
+fn section(buf: &mut Vec<u8>, bytes: impl Iterator<Item = u8>) -> u32 {
+    buf.resize(buf.len().next_multiple_of(4), 0);
+    let at = buf.len() as u32;
+    buf.extend(bytes);
+    at
+}
+
+fn floats<const N: usize>(values: &[[f32; N]]) -> impl Iterator<Item = u8> {
+    values.iter().flatten().flat_map(|f| f.to_le_bytes())
 }
 
 /// A GPU vertex takes four influences: keep the strongest four of up to

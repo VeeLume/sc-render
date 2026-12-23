@@ -108,6 +108,9 @@ export type TextureKind = DecodeKind;
 
 const libraries = new WeakMap<RenderSource, Library>();
 
+/** Models and textures read side by side. */
+const AT_ONCE = 8;
+
 /** A source's assets, loaded once. */
 export class Library {
 	private readonly materials = new Map<string, Promise<MaterialInfo | null>>();
@@ -116,6 +119,8 @@ export class Library {
 	private readonly looks = new Map<string, Promise<MotionData | null>>();
 	private readonly textures = new Map<string, Promise<THREE.DataTexture | null>>();
 	private lut: Promise<THREE.Data3DTexture | null> | undefined;
+	private busy = 0;
+	private readonly waiting: (() => void)[] = [];
 
 	private constructor(readonly source: RenderSource) {}
 
@@ -131,6 +136,7 @@ export class Library {
 		this.materials.clear();
 		this.skeletons.clear();
 		this.looks.clear();
+		this.latestMotion = null;
 		this.lut = undefined;
 	}
 
@@ -144,9 +150,26 @@ export class Library {
 		return lib;
 	}
 
+	/**
+	 * Read a large file once fewer than `AT_ONCE` are being read: a ship names
+	 * hundreds, and each is decoded in memory of its own.
+	 */
+	private async inTurn<T>(read: () => Promise<T>): Promise<T> {
+		if (this.busy >= AT_ONCE) await new Promise<void>((go) => this.waiting.push(go));
+		else this.busy++;
+		try {
+			return await read();
+		} finally {
+			// The place goes to the next in line.
+			const next = this.waiting.shift();
+			if (next) next();
+			else this.busy--;
+		}
+	}
+
 	/** Not cached: buffers are large, and a cell keeps what it built from them. */
 	model(path: string, options?: { level?: number }): Promise<{ info: ModelInfo; buffer: ArrayBuffer }> {
-		return this.source.model(path, options);
+		return this.inTurn(() => this.source.model(path, options));
 	}
 
 	/** `null` when the file is missing or unreadable. */
@@ -197,11 +220,10 @@ export class Library {
 		);
 	}
 
-	/** A decoded texture with its stored mip chain, repeating; `null` if missing. */
-	texture(path: string, kind: TextureKind, max = 1024): Promise<THREE.DataTexture | null> {
-		return cached(this.textures, `${kind}|${max}|${path.toLowerCase()}`, () =>
-			this.source
-				.texture(path, kind, max)
+	/** A decoded texture with its stored mip chain; `null` if missing. It repeats unless `clamped`. */
+	texture(path: string, kind: TextureKind, max = 1024, clamped = false): Promise<THREE.DataTexture | null> {
+		return cached(this.textures, `${kind}|${max}|${clamped}|${path.toLowerCase()}`, () =>
+			this.inTurn(() => this.source.texture(path, kind, max))
 				.then((t) => {
 					// The file's own mips (they carry the engine's gloss filtering).
 					const mipmaps = t.levels.map((data, i) => ({
@@ -211,7 +233,7 @@ export class Library {
 					}));
 					const tex = new THREE.DataTexture(mipmaps[0].data, t.width, t.height, THREE.RGBAFormat);
 					tex.mipmaps = mipmaps as unknown as THREE.DataTexture['mipmaps'];
-					tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+					tex.wrapS = tex.wrapT = clamped ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
 					tex.magFilter = THREE.LinearFilter;
 					tex.minFilter = THREE.LinearMipmapLinearFilter;
 					tex.generateMipmaps = false;

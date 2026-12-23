@@ -39,6 +39,8 @@ pub struct CharacterFile {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CharacterLook {
     pub parts: Vec<PartLook>,
+    /// What of it could not be read.
+    pub notes: Vec<String>,
 }
 
 /// Which `.chf` material colours the item on which port. The pairing is by
@@ -158,8 +160,8 @@ pub(crate) fn character_look(
     let json = starbreaker_chf::chf_to_json(&bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let v: Value = serde_json::from_str(&json).map_err(|e| Error::Catalog(e.to_string()))?;
-    // Worth having without its face.
-    let mut face = crate::face::face_shapes(assets, &v["dna"]).unwrap_or_default();
+    let mut notes = Vec::new();
+    let mut face = crate::face::face_shapes(assets, &v["dna"], &mut notes);
     let mut items = Vec::new();
     collect_ports(&v["itemport"], &mut items);
     let parts = items
@@ -220,6 +222,7 @@ pub(crate) fn character_look(
         .collect();
     Ok(CharacterLook {
         parts: with_scalp(parts, &items),
+        notes,
     })
 }
 
@@ -267,6 +270,30 @@ fn hex_rgb(s: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scalp_takes_the_hairs_dye_but_keeps_its_own_values() {
+        let part = |item: &str, params: &[(&str, f32)]| PartLook {
+            item: item.to_string(),
+            material: String::new(),
+            material_file: None,
+            submaterials: vec![0],
+            textures: Vec::new(),
+            params: params.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            colors: Vec::new(),
+            shapes: Vec::new(),
+        };
+        let items = [("hair_itemport", "h"), ("universal_scalp_itemport", "s")]
+            .map(|(p, i)| (p.to_string(), i.to_string()));
+        let hair = part("h", &[("DyeAmount", 0.8), ("BaseMelanin", 0.2)]);
+        let parts = with_scalp(vec![hair.clone()], &items);
+        assert_eq!(parts[1].item, "s");
+        assert_eq!(parts[1].params, hair.params);
+        let own = part("s", &[("DyeAmount", 0.1)]);
+        let parts = with_scalp(vec![hair, own], &items);
+        let first = parts[1].params.iter().find(|(k, _)| k == "DyeAmount");
+        assert_eq!(first.map(|(_, v)| *v), Some(0.1));
+    }
 
     #[test]
     fn hex_colours() {

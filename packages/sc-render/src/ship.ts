@@ -11,13 +11,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildScene } from './cell';
+import { buildScene } from './assemble';
 import { HOLO_BACKGROUND, HOLO_EDGE, HOLO_GRID, HOLO_HULL, MAX_BLEND, holoMaterial, setHoloOpacity } from './holo';
 import { COARSEST_LEVEL, HoloModel, type HoloDetail } from './holo-model';
 import { GAME_TONE_MAPPING, meter } from './game-light';
 import { Library, type RenderSource } from './library';
 import { LocationRig } from './location';
 import { lightBySurroundings } from './materials';
+import { openRenderer, type OpenRenderer } from './renderer';
 import { frameStats, type FrameStats } from './stats';
 import type { Location, ScenePart, ShipScene } from './types';
 
@@ -159,16 +160,19 @@ export class ShipView {
 	private holoDetail: HoloDetail;
 	private frameQueued = false;
 	private textured: TexturedModel | null = null;
-	private texturedBuilding: Promise<void> | null = null;
+	/** A model on its way for a mode the shown ship was not drawn in yet. */
+	private building: { ship: ShipScene; holo: boolean; done: Promise<void> } | null = null;
 	private studio: { lights: THREE.Group; environment: THREE.Texture } | null = null;
 	private location: LocationRig | null = null;
 	private locationRequest = 0;
-	private warmth: { geometry: THREE.BufferGeometry; lines: THREE.Material } | null = null;
+	/** Keeps the lines' program alive from ship to ship. */
+	private warmLines: THREE.Material | null = null;
 	private litFrame: THREE.LineSegments | null = null;
 
 	private readonly interior = new THREE.Group();
 	private batches: InteriorBatch[] = [];
-	private interiorBuilt = false;
+	/** The shown ship's interior on its way, or there; see `ensureInterior`. */
+	private interiorLoading: Promise<void> | null = null;
 	private interiorWanted = true;
 
 	private grid: THREE.GridHelper | null = null;
@@ -182,6 +186,7 @@ export class ShipView {
 	private highlights: string[] = [];
 	private highlightColour: THREE.ColorRepresentation = 0xffffff;
 	private readonly materials = new Map<string, THREE.Material>();
+	private readonly shaderErrors: OpenRenderer['shaderErrors'];
 
 	constructor(
 		readonly canvas: HTMLCanvasElement,
@@ -193,8 +198,9 @@ export class ShipView {
 		this.showBackground = options.background ?? true;
 		this.showGrid = options.grid ?? true;
 		this.holoDetail = options.detail ?? 'auto';
-		this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
-		this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+		const { renderer, shaderErrors } = openRenderer(canvas);
+		this.renderer = renderer;
+		this.shaderErrors = shaderErrors;
 		this.renderer.toneMapping = THREE.NeutralToneMapping;
 		this.renderer.localClippingEnabled = true;
 		this.camera.up.set(0, 0, 1);
@@ -239,12 +245,15 @@ export class ShipView {
 		this.standInLocation();
 		this.applyMode();
 		this.frame();
-		this.coolShaders();
-		await this.ensureInterior(ship, log, generation);
+		// Switched to another mode while this was loading.
+		if (this.mode === 'holo' ? !holo : !textured) {
+			await this.ensureModel(log);
+			if (generation === this.generation) this.applyMode();
+		}
+		await this.interiorLoading;
 		if (generation !== this.generation) return log;
-		this.applyMode();
 		const { calls, triangles } = this.renderer.info.render;
-		log.push(`frame: ${calls} draws, ${(triangles / 1e6).toFixed(2)} M triangles`);
+		log.push(`frame: ${calls} draws, ${(triangles / 1e6).toFixed(2)} M triangles`, ...this.shaderErrors());
 		return log;
 	}
 
@@ -262,9 +271,10 @@ export class ShipView {
 		return this.holo?.levels() ?? new Map();
 	}
 
-	/** Resolves once the holo has nothing left to fetch, upload or fade in. */
-	settled(): Promise<void> {
-		return this.holo?.settled() ?? Promise.resolve();
+	/** Resolves once nothing is left to load, upload or fade in. */
+	async settled(): Promise<void> {
+		await this.interiorLoading;
+		await this.holo?.settled();
 	}
 
 	/** Draw a frame and count what it costs. */
@@ -278,26 +288,41 @@ export class ShipView {
 	 */
 	async setMode(mode: ShipMode): Promise<void> {
 		this.mode = mode;
-		const ship = this.ship;
+		const { ship } = this;
 		if (!ship) return;
-		const generation = this.generation;
-		const log: string[] = [];
-		if (mode === 'holo' && !this.holo) {
-			const holo = await this.buildHolo(ship, log);
-			if (generation !== this.generation || this.disposed) return holo.dispose();
-			this.holo = holo;
-			this.scene.add(holo.root);
-			this.measure();
-		} else if (mode !== 'holo' && !this.textured) {
-			this.texturedBuilding ??= this.buildTextured(ship, log).then((textured) => {
-				this.texturedBuilding = null;
-				if (generation !== this.generation || this.disposed) return disposeTree(textured.root);
-				this.textured = textured;
-				this.scene.add(textured.root);
-			});
-			await this.texturedBuilding;
+		await this.ensureModel([]);
+		if (ship === this.ship && mode === this.mode && !this.disposed) this.applyMode();
+		await this.interiorLoading;
+	}
+
+	/** Build what the mode draws the shown ship with, unless it is there or on its way. */
+	private async ensureModel(log: string[]) {
+		const { ship } = this;
+		const holo = this.mode === 'holo';
+		if (!ship || (holo ? this.holo : this.textured)) return;
+		if (this.building?.ship !== ship || this.building.holo !== holo) {
+			const building = { ship, holo, done: this.addModel(ship, holo, log) };
+			this.building = building;
+			const over = () => {
+				if (this.building === building) this.building = null;
+			};
+			building.done.then(over, over);
 		}
-		if (generation === this.generation && !this.disposed) this.applyMode();
+		await this.building.done;
+	}
+
+	private async addModel(ship: ShipScene, holo: boolean, log: string[]) {
+		const built = holo ? await this.buildHolo(ship, log) : await this.buildTextured(ship, log);
+		// Another ship has come since, or the same one anew.
+		if (ship !== this.ship || this.disposed || (holo ? this.holo : this.textured)) {
+			if (built instanceof HoloModel) built.dispose();
+			else disposeTree(built.root);
+			return;
+		}
+		if (built instanceof HoloModel) this.holo = built;
+		else this.textured = built;
+		this.scene.add(built.root);
+		if (holo) this.measure();
 	}
 
 	/**
@@ -390,7 +415,6 @@ export class ShipView {
 			this.slice.set(n, flip ? -cut : cut);
 		}
 		this.updateInterior();
-		this.cullInterior();
 		this.renderer.shadowMap.needsUpdate = true;
 		this.render();
 	}
@@ -448,6 +472,8 @@ export class ShipView {
 		this.disposed = true;
 		this.generation++;
 		this.clearModels();
+		for (const m of this.materials.values()) m.dispose();
+		this.warmLines?.dispose();
 		this.grid?.dispose();
 		this.studio?.environment.dispose();
 		this.location?.dispose();
@@ -497,11 +523,10 @@ export class ShipView {
 
 	/**
 	 * Each interior geometry file built once (a few at a time), then drawn
-	 * instanced: one draw per file submesh for all its placements.
+	 * instanced: one draw per file submesh for all its placements. Loaded when
+	 * it first shows: it is most of a ship's files, and a holo never needs it.
 	 */
-	private async ensureInterior(ship: ShipScene, log: string[], generation: number) {
-		if (this.interiorBuilt || !ship.interior.length) return;
-		this.interiorBuilt = true;
+	private async loadInterior(ship: ShipScene) {
 		const placements = new Map<string, { geometry: string; material: string | null; at: THREE.Matrix4[] }>();
 		for (const b of ship.interior) {
 			const key = `${b.geometry}|${b.material ?? ''}`.toLowerCase();
@@ -512,6 +537,7 @@ export class ShipView {
 			placements.set(key, entry);
 		}
 		const quiet: string[] = [];
+		const batches: InteriorBatch[] = [];
 		await pool([...placements.values()], 8, async ({ geometry, material, at }) => {
 			const part: ScenePart = {
 				record: geometry.split('/').pop() ?? geometry,
@@ -524,10 +550,10 @@ export class ShipView {
 				hidden_zones: []
 			};
 			const source = await buildScene(this.libraryOf(ship), part, quiet).catch((e) => {
-				log.push(`interior ${geometry}: ${e}`);
+				console.warn(`interior ${geometry}:`, e);
 				return null;
 			});
-			if (!source || generation !== this.generation) return;
+			if (!source || ship !== this.ship) return;
 			source.updateMatrixWorld(true);
 			source.traverse((o) => {
 				const sub = o as THREE.Mesh;
@@ -538,8 +564,7 @@ export class ShipView {
 				mesh.instanceMatrix.needsUpdate = true;
 				mesh.computeBoundingSphere();
 				mesh.name = sub.name;
-				this.interior.add(mesh);
-				this.batches.push({
+				batches.push({
 					mesh,
 					original: sub.material,
 					matrices,
@@ -547,9 +572,12 @@ export class ShipView {
 				});
 			});
 		});
-		if (generation !== this.generation) return;
+		if (ship !== this.ship || this.disposed || this.batches.length) return;
+		this.batches = batches;
+		for (const b of batches) this.interior.add(b.mesh);
 		this.clipAll(this.interior);
-		log.push(`interior: ${placements.size} geometry files and materials, ${this.batches.length} instanced draws`);
+		this.cullInterior();
+		this.applyMode();
 	}
 
 	/** Remove and free everything of the last ship. */
@@ -575,9 +603,7 @@ export class ShipView {
 		}
 		this.interior.clear();
 		this.batches = [];
-		this.interiorBuilt = false;
-		for (const m of this.materials.values()) m.dispose();
-		this.materials.clear();
+		this.interiorLoading = null;
 	}
 
 	/** Bounds, centre and radius from whichever model exists; the hull's if it has one. */
@@ -865,35 +891,32 @@ export class ShipView {
 
 	/**
 	 * Compile the hologram's programs while the geometry is still on its way,
-	 * instead of after it: draws one empty triangle. The programs stay cached
-	 * for the real materials until `coolShaders`.
+	 * instead of after it: draws one empty triangle. They stay for every ship
+	 * this view shows, with the materials they were made for.
 	 */
 	private warmShaders() {
-		if (this.warmth) return;
+		if (this.warmLines) return;
 		const g = new THREE.BufferGeometry();
 		g.setAttribute('position', new THREE.BufferAttribute(new Int16Array(12), 4, true));
 		g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(12), 4, true));
 		g.setIndex([0, 1, 2]);
 		const hull = this.hullMaterial();
-		const lines = this.edgeMaterial(THREE.LessEqualDepth);
+		const lines = (this.warmLines = this.edgeMaterial(THREE.LessEqualDepth));
 		const scene = new THREE.Scene();
 		for (const o of [new THREE.Mesh(g, hull), new THREE.Mesh(g, this.depthMaterial()), new THREE.LineSegments(g, lines)]) {
 			o.frustumCulled = false;
 			scene.add(o);
 		}
 		this.renderer.render(scene, this.camera);
-		this.warmth = { geometry: g, lines };
-	}
-
-	/** Let go of `warmShaders`' stand-ins, once the real materials use the programs. */
-	private coolShaders() {
-		this.warmth?.geometry.dispose();
-		this.warmth?.lines.dispose();
+		g.dispose();
 	}
 
 	/** The interior shows when wanted and visible: through an X-ray hull or a slice. */
 	private updateInterior() {
-		this.interior.visible = this.interiorWanted && (this.mode === 'xray' || this.sliceOn);
+		const shows = this.interiorWanted && (this.mode === 'xray' || this.sliceOn);
+		this.interior.visible = shows;
+		if (shows && this.ship?.interior.length) this.interiorLoading ??= this.loadInterior(this.ship);
+		this.cullInterior();
 	}
 
 	/** Submit only the instances the slice keeps some of. */

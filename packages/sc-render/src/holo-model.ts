@@ -282,7 +282,11 @@ export class HoloModel {
 		this.disposed = true;
 		if (this.timer !== null) clearTimeout(this.timer);
 		for (const f of this.fades) this.disposeFade(f);
-		for (const g of this.store.values()) this.free(g);
+		for (const g of this.store.values()) {
+			// Fetched and never drawn: its buffer is still held.
+			if (!g.uploaded) this.onUploaded(g);
+			this.free(g);
+		}
 		this.opening.release?.();
 		this.edges.front.dispose();
 		this.edges.hidden.dispose();

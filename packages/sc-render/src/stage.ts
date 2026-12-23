@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { buildScene } from './cell';
+import { buildScene } from './assemble';
 import { clipLight, gameLight, meter, softShadow, type LightBox } from './game-light';
 import type { Library } from './library';
 import type { ContainerLamp } from './types';

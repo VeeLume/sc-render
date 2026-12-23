@@ -49,13 +49,14 @@ fn shares(dna: &Value) -> Vec<(usize, usize, f32)> {
 }
 
 /// How the meshes of the face move for the character with this `dna` (a
-/// `.chf`'s, as JSON).
-pub(crate) fn face_shapes(assets: &Assets, dna: &Value) -> Result<Vec<MeshShape>> {
+/// `.chf`'s, as JSON). A mesh whose file cannot be read keeps its own shape,
+/// with a line in `notes`.
+pub(crate) fn face_shapes(assets: &Assets, dna: &Value, notes: &mut Vec<String>) -> Vec<MeshShape> {
     let Some(head) = dna["gender_hash"]
         .as_str()
         .filter(|h| h.starts_with("protos_"))
     else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let gender = if head.contains("_female_") {
         "female"
@@ -78,30 +79,38 @@ pub(crate) fn face_shapes(assets: &Assets, dna: &Value) -> Result<Vec<MeshShape>
         let Ok(model) = assets.model(&geometry) else {
             continue;
         };
-        let bytes = assets.source().read_data(&file)?;
-        let bad = |e: starbreaker_dna::DnaError| Error::Catalog(format!("{file}: {e}"));
-        let dna = DnaFile::read(&bytes).map_err(bad)?;
-        // The mesh's own count: the file's is wrong for some heads.
-        let morphs = dna
-            .neutral_morphs(model.info.vertex_count as usize)
-            .map_err(bad)?;
-        let parts = morphs.regions();
-        let mut weights = vec![0.0; morphs.num_controls()];
-        for &(head, part, share) in &shares {
-            // Head 0 is the mesh as it is.
-            let Some(local) = parts.iter().position(|p| *p == part).filter(|_| head > 0) else {
-                continue;
-            };
-            if let Some(w) = weights.get_mut((head - 1) * parts.len() + local) {
-                *w += share;
-            }
+        match offsets(assets, &file, model.info.vertex_count as usize, &shares) {
+            Ok(offsets) => out.push(MeshShape { geometry, offsets }),
+            Err(e) => notes.push(format!("face: {e}")),
         }
-        out.push(MeshShape {
-            geometry,
-            offsets: morphs.decode(&weights).into_iter().flatten().collect(),
-        });
     }
-    Ok(out)
+    out
+}
+
+/// How far a face `file` moves each of its mesh's `vertices` for these shares.
+fn offsets(
+    assets: &Assets,
+    file: &str,
+    vertices: usize,
+    shares: &[(usize, usize, f32)],
+) -> Result<Vec<f32>> {
+    let bytes = assets.source().read_data(file)?;
+    let bad = |e: starbreaker_dna::DnaError| Error::Catalog(format!("{file}: {e}"));
+    let dna = DnaFile::read(&bytes).map_err(bad)?;
+    // The mesh's own count: the file's is wrong for some heads.
+    let morphs = dna.neutral_morphs(vertices).map_err(bad)?;
+    let parts = morphs.regions();
+    let mut weights = vec![0.0; morphs.num_controls()];
+    for &(head, part, share) in shares {
+        // Head 0 is the mesh as it is.
+        let Some(local) = parts.iter().position(|p| *p == part).filter(|_| head > 0) else {
+            continue;
+        };
+        if let Some(w) = weights.get_mut((head - 1) * parts.len() + local) {
+            *w += share;
+        }
+    }
+    Ok(morphs.decode(&weights).into_iter().flatten().collect())
 }
 
 #[cfg(test)]

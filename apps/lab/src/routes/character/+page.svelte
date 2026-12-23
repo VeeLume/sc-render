@@ -46,8 +46,10 @@
 		looks = new Map();
 		if (lookPath) {
 			const res = await commands.characterLook(lookPath);
-			if (res.status === 'ok') looks = new Map(res.data.parts.map((p) => [p.item, p]));
-			else error = res.error;
+			if (res.status === 'ok') {
+				looks = new Map(res.data.parts.map((p) => [p.item, p]));
+				if (res.data.notes.length) error = res.data.notes.join('\n');
+			} else error = res.error;
 		}
 		scheduleRender();
 	}
