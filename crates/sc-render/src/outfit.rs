@@ -10,6 +10,8 @@ use sc_extract::{CharacterDefinition, Guid, RecordCollection};
 use sc_items::Items;
 use sc_items_visuals::{Attached, Body, LoadoutEntry, Palettes, Part, Scene, Visuals};
 
+use crate::follow_tags;
+
 /// The records a mannequin is made of.
 struct Figure {
     /// `<g>_human_mannequin_clothing_base`: the bare skeleton.
@@ -102,8 +104,9 @@ pub struct Outfit {
     /// For [`SceneItem::new`](crate::SceneItem::new) with the actor's own item
     /// and visual (`root.item`), then [`SceneItem::dress`](crate::SceneItem::dress).
     pub scene: Scene,
-    /// Items not worn: not something to wear, replaced by a later one, or
-    /// without a place (a backpack needs chest armor that takes one).
+    /// Items not worn: not something to wear, without a model for this body,
+    /// replaced by a later one, or without a place (a backpack needs chest
+    /// armor that takes one).
     pub left_out: Vec<Guid>,
 }
 
@@ -164,16 +167,28 @@ pub fn character_scene(
     read_cdf: impl FnMut(&str) -> Result<CharacterDefinition, String>,
 ) -> Option<Outfit> {
     let wardrobe = (visuals, items);
+    let (worn, no_model): (Vec<Guid>, Vec<Guid>) =
+        worn.iter().partition(|g| has_model(visuals, g, body));
     take_off(&mut character, &wardrobe);
-    let left_out = put_on(&mut character, worn, UNDERSUIT.parse().ok()?, &wardrobe);
-    let scene = visuals.scene(
+    let mut left_out = put_on(&mut character, &worn, UNDERSUIT.parse().ok()?, &wardrobe);
+    left_out.extend(no_model);
+    let mut scene = visuals.scene(
         palettes,
         &character.item,
         character.children.as_deref(),
         body,
         read_cdf,
     )?;
+    follow_tags(&mut scene, visuals, items, body);
     Some(Outfit { scene, left_out })
+}
+
+/// Whether an item has something to draw on `body`. Thirty of the hats have a
+/// model for men only (LIVE 4.10); their recipe falls back to the box they are
+/// sold in, a `.cgf`, where what is worn is skinned, rigged or a `.cga`.
+fn has_model(visuals: &Visuals, item: &Guid, body: Body) -> bool {
+    let look = visuals.get(item).and_then(|v| v.look(&[body.tag()]));
+    look.is_some_and(|l| !l.geometry.to_ascii_lowercase().ends_with(".cgf"))
 }
 
 /// Give the body, and those of `also` hanging on it, the mannequin material.

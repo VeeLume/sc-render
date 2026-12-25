@@ -14,6 +14,7 @@ mod location;
 mod model;
 mod motion;
 mod outfit;
+mod published;
 mod scene;
 mod ship;
 mod texture;
@@ -24,6 +25,7 @@ pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloReques
 pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
 pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
 pub use outfit::{Outfit, character_scene, mannequin_scene};
+pub use published::follow_tags;
 pub use scene::{
     Fallback, MeshShape, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, SceneMotion,
     ScenePaletteDecal, ScenePaletteEntry, ScenePart, ScenePiece,

@@ -4,5 +4,6 @@
 	{"figure": "character", "size": [600, 800]},
 	{"figure": "character", "stage": "Character creator", "size": [1280, 720]},
 	{"figure": "character", "stage": "Dark bay", "size": [1280, 720]},
-	{"name": "turned while idling", "figure": "character", "stage": "Dark bay", "size": [1280, 720], "turn": 35, "zoom": 3.2, "pan": [0, 0.24], "motion": "idle", "time": 2.5}
+	{"name": "turned while idling", "figure": "character", "stage": "Dark bay", "size": [1280, 720], "turn": 35, "zoom": 3.2, "pan": [0, 0.24], "motion": "idle", "time": 2.5},
+	{"name": "hat", "figure": "character", "worn": ["fio_hat_01_01_01"], "size": [600, 600], "zoom": 4.5, "pan": [0, 0.33]}
 ]

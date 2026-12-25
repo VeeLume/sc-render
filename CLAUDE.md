@@ -83,6 +83,11 @@ Nothing here may ship game data: every asset is read from the local install at r
   (`HAIR_FAR_LEVEL`) are fits, checked against screenshots; the rest is the game's. So are the
   shadow offsets (`SKIN_SHADOW_LIFT`, `HAIR_SHADOW_LIFT`): too large and the shadow under the chin
   goes. Hair on the head casts as many points as its opacity (`hairCasters`).
+- **What worn items ask of each other** (`published.rs`, `follow_tags`): a hat publishes `$hatHair++`
+  among its item tags, and the hair has a cut under that name; the scalp takes the hair's material the
+  same way. holotable reads only the clothing type of headgear, which most hats leave empty; once it
+  reads the tags, this file can go. `character_scene` applies it; after a bare `Visuals::scene` of a
+  character call it yourself. An item without a model for the body is `left_out`.
 - **One mesh per node and material** (`loadPiece` in `assemble.ts`): submeshes that share both are joined. Every lamp
   with a shadow or picture draws the whole figure again, so draw calls are what a stage costs.
 - **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in

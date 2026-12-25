@@ -355,7 +355,7 @@ impl Catalog {
             .get(&guid)
             .ok_or_else(|| Error::Catalog(format!("{guid} has no geometry")))?;
         let attached = children.map(attached);
-        let scene = self
+        let mut scene = self
             .visuals
             .scene(
                 &self.palettes,
@@ -365,6 +365,7 @@ impl Catalog {
                 |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
             )
             .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry path")))?;
+        sc_render::follow_tags(&mut scene, &self.visuals, &self.items, body.into());
         Ok(self.cell(&scene, item, visual, self.label(&guid)))
     }
 
