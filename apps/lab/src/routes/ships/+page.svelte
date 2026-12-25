@@ -35,7 +35,7 @@
 		sort: { kind: 'one', default: 'name', narrows: false },
 		ship: { kind: 'one', default: '', narrows: false }
 	});
-	let rows = $state<ShipRow[]>([]);
+	let rows = $state.raw<ShipRow[]>([]);
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	const rowByKey = $derived(new Map(rows.map((r) => [r.key, r])));
 	const sorts: SortDef<ShipRow>[] = [{ value: 'name', label: 'Name', compare: (a, b) => a.title.localeCompare(b.title) }];

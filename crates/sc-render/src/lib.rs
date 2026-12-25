@@ -18,6 +18,7 @@ mod published;
 mod scene;
 mod ship;
 mod texture;
+mod texture_files;
 pub mod wire;
 
 pub use container::{ContainerLamp, ContainerScene, PlacedPiece};
@@ -56,6 +57,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// An open install. It keeps nothing it has read: the page does.
 pub struct Assets {
     source: AssetSource,
+    textures: texture_files::TextureFiles,
     install: Option<String>,
 }
 
@@ -87,6 +89,7 @@ impl Assets {
     pub fn new(source: AssetSource) -> Self {
         Self {
             source,
+            textures: Default::default(),
             install: None,
         }
     }
@@ -238,7 +241,8 @@ impl Assets {
     /// A texture decoded to RGBA8, its largest mip no wider or taller than
     /// `max_size`.
     pub fn texture(&self, path: &str, kind: TextureKind, max_size: u32) -> Result<Rgba> {
-        let t = sc_extract::Texture::read(&self.source, path)?;
+        let gloss = kind.has_gloss();
+        let t = (self.textures).read(&self.source, path, gloss, max_size)?;
         texture::decode(&t, kind, max_size)
     }
 

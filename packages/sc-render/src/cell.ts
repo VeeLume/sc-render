@@ -10,7 +10,7 @@ import { GAME_TONE_MAPPING } from './game-light';
 import { Gaze } from './gaze';
 import { Library, type MotionChain, type MotionData, type RenderSource } from './library';
 import { lightBySurroundings } from './materials/patch';
-import { type OpenRenderer, openRenderer } from './renderer';
+import { type OpenRenderer, closeRenderer, freeModel, openRenderer } from './renderer';
 import { CharacterRig } from './rig';
 import { type Stage, type StageCamera, StageRoom } from './stage';
 import { type FrameStats, frameStats } from './stats';
@@ -289,14 +289,8 @@ export class Cell {
 		}
 		if (this.item) {
 			this.scene.remove(this.item);
-			// Its shapes and bones are its own; its textures are the library's.
-			// The materials just go: disposing them would free their shader
-			// programs, which the next item likely needs again.
-			this.item.traverse((o) => {
-				const mesh = o as THREE.SkinnedMesh;
-				if (mesh.isMesh) mesh.geometry.dispose();
-				if (mesh.isSkinnedMesh) mesh.skeleton.dispose();
-			});
+			freeModel(this.renderer, this.item);
+			this.item.traverse((o) => (o as THREE.SkinnedMesh).skeleton?.dispose());
 		}
 		this.aspect = fx.aspect;
 		this.frame = fit;
@@ -542,14 +536,15 @@ export class Cell {
 			lightBySurroundings(true);
 			this.scene.environment = null;
 			if (bounce) {
-				if (this.item) this.item.visible = false;
+				if (this.item) this.scene.remove(this.item);
 				this.scene.environment = this.stage.capture(this.renderer, this.scene, frame, scale);
-				if (this.item) this.item.visible = true;
+				if (this.item) this.scene.add(this.item);
 			}
 			this.scene.environmentIntensity = bounce;
 			// Measured once per show: a turn or a step must not make it flicker.
 			this.placeCamera();
 			this.pose(0);
+			this.stage.compile(this.renderer, this.scene, this.camera);
 			this.exposure = this.meter(this.camera);
 			this.expose(this.outer ? this.meter(this.outer) : this.exposure);
 			return;
@@ -584,6 +579,8 @@ export class Cell {
 		this.lights.push(group);
 		this.lightAround(opts.ambient, opts.env ?? 0, opts.toneMap ?? 'linear');
 		this.renderer.toneMappingExposure = 1;
+		// All side by side: drawing would wait for one program after the other.
+		this.renderer.compile(this.scene, this.camera);
 	}
 
 	/** The stage's exposure for what `camera` sees. */
@@ -746,8 +743,7 @@ export class Cell {
 		this.generation++;
 		this.stageAsked++;
 		this.dropStage();
-		this.renderer.dispose();
-		this.renderer.forceContextLoss();
+		closeRenderer(this.renderer);
 	}
 
 	/** Draw a frame and count what it costs. */

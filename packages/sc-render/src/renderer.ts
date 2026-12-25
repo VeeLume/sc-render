@@ -58,3 +58,40 @@ export function openRenderer(canvas: HTMLCanvasElement): OpenRenderer {
 	renderer.setOpaqueSort(inBuildOrder);
 	return { renderer, shaderErrors: () => errors.splice(0) };
 }
+
+/** Shader programs held on to although no material uses them. */
+const kept = new WeakSet<object>();
+
+/**
+ * Free the shapes and materials of `root` on the GPU, but not the materials'
+ * shader programs: the next model likely needs them again, and linking them is
+ * most of what showing one costs. Textures stay the Library's. Just dropping the
+ * materials is not enough: for each cut-out one three keeps a copy that casts
+ * its shadow, and that holds the textures.
+ */
+export function freeModel(renderer: THREE.WebGLRenderer, root: THREE.Object3D) {
+	root.traverse((o) => {
+		const mesh = o as THREE.Mesh;
+		if (!mesh.isMesh && !(o as THREE.Line).isLine) return;
+		mesh.geometry.dispose();
+		(o as THREE.InstancedMesh).dispose?.();
+		for (const material of [mesh.material].flat()) {
+			const { programs } = renderer.properties.get(material) as { programs?: Map<string, { usedTimes: number }> };
+			for (const program of programs?.values() ?? []) {
+				if (kept.has(program)) continue;
+				kept.add(program);
+				program.usedTimes++;
+			}
+			material.dispose();
+		}
+	});
+}
+
+/** Free a view's WebGL context and what is on the GPU. */
+export function closeRenderer(renderer: THREE.WebGLRenderer) {
+	renderer.dispose();
+	renderer.forceContextLoss();
+	// The Library's textures outlive the view, and each keeps a listener of every
+	// renderer that drew it. That leads to these, and they to all of the renderer.
+	renderer.info.programs!.length = 0;
+}

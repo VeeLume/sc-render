@@ -225,6 +225,8 @@ export function meter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera:
 	if (draw) draw(target);
 	else {
 		renderer.setRenderTarget(target);
+		// Its shaders are not the canvas's: compile them side by side.
+		renderer.compile(scene, camera);
 		renderer.render(scene, camera);
 	}
 	const texels = new Float32Array(width * height * 4);

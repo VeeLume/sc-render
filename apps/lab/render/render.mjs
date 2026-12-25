@@ -17,6 +17,7 @@ render.mjs script <file.mjs> [...]       its default export gets { run, send, lo
 --tolerance <n>                          how far apart of 255 still counts as equal (2)
 --browser edge|chrome|webview2|<path>    (edge)
 --angle d3d11|swiftshader                swiftshader draws without a graphics card (d3d11)
+--release                                Rust as a host ships it, to judge its times
 
 A commit's scenes come from this tree's Rust code: to compare that, make the pictures before the change.`;
 
@@ -37,6 +38,7 @@ const of = option('of');
 const tolerance = Number(option('tolerance', 2));
 const browserName = option('browser', 'edge');
 const angle = option('angle', 'd3d11');
+const release = args.includes('--release') && args.splice(args.indexOf('--release'), 1).length > 0;
 const [verb, ...rest] = args;
 
 /** The page with the package's source of `commit`, or of the working tree. */
@@ -93,7 +95,7 @@ function copyOf(executable) {
 
 /** Build and start `lab-serve`. It ends when its stdin does, however this process goes. */
 async function serve() {
-	const cargo = spawn('cargo', ['build', '-q', '-p', 'lab-serve', '--message-format=json-render-diagnostics'], { cwd: REPO, stdio: ['ignore', 'pipe', 'inherit'] });
+	const cargo = spawn('cargo', ['build', '-q', '-p', 'lab-serve', ...(release ? ['--release'] : []), '--message-format=json-render-diagnostics'], { cwd: REPO, stdio: ['ignore', 'pipe', 'inherit'] });
 	let built = '';
 	cargo.stdout.on('data', (d) => (built += d));
 	const code = await new Promise((yes, no) => cargo.once('error', no).once('close', yes));

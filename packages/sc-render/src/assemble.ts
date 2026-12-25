@@ -119,6 +119,9 @@ interface Face {
 	field: FaceField;
 }
 
+/** By the shape of the head, which a host keeps while it changes the clothes. */
+const fields = new WeakMap<MeshShape, FaceField>();
+
 function joined(parts: Uint32Array[]): Uint32Array<ArrayBuffer> {
 	const all = new Uint32Array(parts.reduce((n, p) => n + p.length, 0));
 	let at = 0;
@@ -166,7 +169,9 @@ async function buildItem(
 		const headShape = look?.shapes.find((s) => s.geometry === key && s.offsets.length === info.vertex_count * 3);
 		if (look && headShape) {
 			const base = new Float32Array(buffer, info.positions_offset, info.vertex_count * 3);
-			face = { shapes: look.shapes, field: new FaceField(base, headShape.offsets) };
+			const field = fields.get(headShape) ?? new FaceField(base, headShape.offsets);
+			fields.set(headShape, field);
+			face = { shapes: look.shapes, field };
 		}
 		log.push(`${pad}  ${piece.geometry.split('/').pop()}: ${info.vertex_count} vertices, ${info.index_count / 3} triangles`);
 		log.push(`${pad}    material ${mtlPath ?? '—'}: ${subs.length} submaterials`);
@@ -273,6 +278,25 @@ function indexedBox(positions: Float32Array, index: Uint32Array): THREE.Box3 {
 }
 
 /**
+ * Puts a vertex where the pose has it, as three's `getVertexPosition` for a
+ * mesh bound as here, which works its bones out anew for every vertex.
+ */
+function posedVertices(mesh: THREE.SkinnedMesh): (i: number, to: THREE.Vector3) => void {
+	const { bones, boneInverses } = mesh.skeleton;
+	const moved = bones.map((b, k) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, boneInverses[k]));
+	const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+	const [rest, by] = [new THREE.Vector3(), new THREE.Vector3()];
+	return (i, to) => {
+		rest.fromBufferAttribute(position, i);
+		to.set(0, 0, 0);
+		for (let k = 0; k < 4; k++) {
+			const weight = skinWeight.getComponent(i, k);
+			if (weight) to.addScaledVector(by.copy(rest).applyMatrix4(moved[skinIndex.getComponent(i, k)]), weight);
+		}
+	};
+}
+
+/**
  * Bounds of the triangles that draw, in world space. Every submesh shares the
  * file's whole vertex buffer, so three's own bounding boxes would include
  * other nodes' and proxies' vertices; walk the indices instead.
@@ -287,11 +311,15 @@ export function visibleBounds(root: THREE.Object3D): THREE.Box3 {
 		const pos = mesh.geometry.getAttribute('position');
 		const idx = mesh.geometry.getIndex();
 		if (!idx) return;
-		const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null;
-		for (let i = 0; i < idx.count; i++) {
-			// A skinned vertex counts where the pose put it.
-			if (skinned) skinned.getVertexPosition(idx.getX(i), v);
-			else v.fromBufferAttribute(pos, idx.getX(i));
+		// A skinned vertex counts where the pose put it.
+		const posed = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? posedVertices(mesh as THREE.SkinnedMesh) : null;
+		// Some six triangles share a vertex.
+		const seen = new Uint8Array(pos.count);
+		for (const i of idx.array) {
+			if (seen[i]) continue;
+			seen[i] = 1;
+			if (posed) posed(i, v);
+			else v.fromBufferAttribute(pos, i);
 			box.expandByPoint(v.applyMatrix4(mesh.matrixWorld));
 		}
 	});
@@ -390,6 +418,8 @@ async function buildModel(
 	if (geomAttrs.uv && subs.some((s) => s.shader === 'HairPBR'))
 		geomAttrs.scAlong = new THREE.BufferAttribute(strandsAlong(positions, geomAttrs.uv.array as Float32Array, indices), 3);
 	let skeleton: THREE.Skeleton | null = null;
+	/** Around the whole piece at rest, for a skinned one. */
+	const around = new THREE.Sphere();
 	if (skin && info.joints_offset != null && info.weights_offset != null) {
 		geomAttrs.skinIndex = new THREE.BufferAttribute(new Uint16Array(buf, info.joints_offset, n * 4), 4);
 		geomAttrs.skinWeight = new THREE.BufferAttribute(new Uint8Array(buf, info.weights_offset, n * 4), 4, true);
@@ -409,6 +439,7 @@ async function buildModel(
 			bones,
 			await Promise.all(skin.bones.map(async (b) => ((await skin.rig.rest(b.name)) ?? boneMatrix(b)).invert()))
 		);
+		new THREE.Box3().setFromBufferAttribute(geomAttrs.position).getBoundingSphere(around);
 	}
 
 	// Node tree; transforms are parent-relative 3×4 row-major.
@@ -452,6 +483,9 @@ async function buildModel(
 				skinned.bindMode = THREE.DetachedBindMode;
 				skinned.bind(skeleton, new THREE.Matrix4());
 				skinned.frustumCulled = false;
+				// Only for the order see-through meshes are drawn in. Left out, three
+				// skins every vertex of the piece here, for each of its meshes.
+				skinned.boundingSphere = around;
 				mesh = skinned;
 			} else {
 				mesh = new THREE.Mesh(g, layer);

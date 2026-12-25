@@ -18,7 +18,7 @@ import { GAME_TONE_MAPPING, meter } from './game-light';
 import { Library, type RenderSource } from './library';
 import { LocationRig } from './location';
 import { lightBySurroundings } from './materials';
-import { openRenderer, type OpenRenderer } from './renderer';
+import { closeRenderer, freeModel, openRenderer, type OpenRenderer } from './renderer';
 import { frameStats, type FrameStats } from './stats';
 import type { Location, ScenePart, ShipScene } from './types';
 
@@ -99,17 +99,6 @@ function byPort(root: THREE.Object3D): Map<string, THREE.Mesh[]> {
 	};
 	visit(root, '');
 	return out;
-}
-
-/** Free `root`'s geometries and materials on the GPU (textures stay the Library's). */
-function disposeTree(root: THREE.Object3D) {
-	root.traverse((o) => {
-		const m = o as THREE.Mesh;
-		if (!m.geometry) return;
-		m.geometry.dispose();
-		for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat?.dispose();
-		(o as THREE.InstancedMesh).dispose?.();
-	});
 }
 
 interface HullMesh {
@@ -231,7 +220,7 @@ export class ShipView {
 		const textured = this.mode === 'holo' ? null : await this.buildTextured(ship, log);
 		if (generation !== this.generation || this.disposed) {
 			holo?.dispose();
-			if (textured) disposeTree(textured.root);
+			if (textured) freeModel(this.renderer, textured.root);
 			log.push('superseded by a newer render');
 			return log;
 		}
@@ -318,7 +307,7 @@ export class ShipView {
 		// Another ship has come since, or the same one anew.
 		if (ship !== this.ship || this.disposed || (holo ? this.holo : this.textured)) {
 			if (built instanceof HoloModel) built.dispose();
-			else disposeTree(built.root);
+			else freeModel(this.renderer, built.root);
 			return;
 		}
 		if (built instanceof HoloModel) this.holo = built;
@@ -481,8 +470,7 @@ export class ShipView {
 		this.studio?.environment.dispose();
 		this.location?.dispose();
 		this.controls.dispose();
-		this.renderer.dispose();
-		this.renderer.forceContextLoss();
+		closeRenderer(this.renderer);
 	}
 
 	/** Where `ship`'s files are read: the install it was assembled against. */
@@ -595,15 +583,12 @@ export class ShipView {
 		if (this.textured) {
 			// Back on their own materials, so those are freed too.
 			for (const h of this.textured.hull) h.mesh.material = h.original;
-			disposeTree(this.textured.root);
+			freeModel(this.renderer, this.textured.root);
 		}
 		this.holo = null;
 		this.textured = null;
-		for (const b of this.batches) {
-			b.mesh.dispose();
-			b.mesh.geometry.dispose();
-			for (const mat of Array.isArray(b.original) ? b.original : [b.original]) mat.dispose();
-		}
+		for (const b of this.batches) b.mesh.material = b.original;
+		freeModel(this.renderer, this.interior);
 		this.interior.clear();
 		this.batches = [];
 		this.interiorLoading = null;
@@ -793,7 +778,7 @@ export class ShipView {
 	private clearLitFrame() {
 		if (!this.litFrame) return;
 		this.scene.remove(this.litFrame);
-		disposeTree(this.litFrame);
+		freeModel(this.renderer, this.litFrame);
 		this.litFrame = null;
 	}
 
@@ -867,6 +852,8 @@ export class ShipView {
 				);
 		}
 		this.applyLight();
+		// All side by side: drawing would wait for one program after the other.
+		if (!holo) this.renderer.compile(this.scene, this.camera);
 		this.expose();
 		this.render();
 	}

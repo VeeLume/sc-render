@@ -369,8 +369,7 @@ export class StageRoom {
 		}
 		// Alike ones after another: three looks every material's program up anew
 		// when the next pass has another kind of lamp.
-		const kind = (l: THREE.SpotLight) => (l.castShadow ? 2 : 0) + (l.map ? 1 : 0);
-		this.solo.sort((a, b) => kind(a) - kind(b));
+		this.solo.sort((a, b) => kindOf(a) - kindOf(b));
 	}
 
 	private addLamp(l: Omit<StageLamp, 'size'> & { bulbRadius: number; near: number; picture: THREE.Texture | null }, scale: number) {
@@ -404,7 +403,7 @@ export class StageRoom {
 	/**
 	 * What the room looks like from where the figure stands, as the light it
 	 * gives back: the game's rooms are filled by such a capture too. Taken twice,
-	 * so what is lit only by that light counts as well. The figure must be hidden.
+	 * so what is lit only by that light counts as well. The figure must be out of `scene`.
 	 */
 	capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, frame: THREE.Matrix4, scale: number): THREE.Texture {
 		for (const { material, color, radiance } of this.glows) {
@@ -418,7 +417,9 @@ export class StageRoom {
 		const pmrem = new THREE.PMREMGenerator(renderer);
 		const position = new THREE.Vector3(0, 0, 1.1).applyMatrix4(frame);
 		scene.environment = null;
+		const camera = new THREE.PerspectiveCamera();
 		for (let i = 0; i < 2; i++) {
+			this.film.compile(renderer, scene, camera);
 			const light = pmrem.fromScene(scene, 0, 0.05 * scale, 40 * scale, { position });
 			this.light?.dispose();
 			this.light = light;
@@ -466,11 +467,21 @@ export class StageRoom {
 		return meter(renderer, scene, wide, this.stage.place && Infinity, (target) => this.render(renderer, scene, wide, target));
 	}
 
-	/** `scene` in the lamps' own brightness: once with the room's light and glow, then each lamp alone, added up. */
+	/** Compile the shaders a frame needs, before it is drawn. */
+	compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+		const kinds = new Map(this.solo.map((l) => [kindOf(l), l]));
+		this.passes(scene, camera, [...kinds.values()], () => this.film.compile(renderer, scene, camera));
+	}
+
 	private render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
+		this.passes(scene, camera, this.solo, (first) => this.film.add(renderer, scene, camera, target, first));
+	}
+
+	/** `scene` in the lamps' own brightness: once with the room's light and glow, then each of `solo` alone, to be added up. */
+	private passes(scene: THREE.Scene, camera: THREE.Camera, solo: THREE.SpotLight[], draw: (first: boolean) => void) {
 		const lamps = this.lights.children.filter((l) => l instanceof THREE.Light);
 		for (const l of lamps) l.visible = !(this.solo as THREE.Light[]).includes(l);
-		this.film.add(renderer, scene, camera, target, true);
+		draw(true);
 		const { environment } = scene;
 		const glows = this.glows.map(({ material }) => material.color.clone());
 		// Off, not just dark: it takes texture slots that shadow and picture need.
@@ -481,10 +492,10 @@ export class StageRoom {
 		const strengths = [...emitting].map((m) => m.emissiveIntensity);
 		for (const m of emitting) m.emissiveIntensity = 0;
 		for (const l of lamps) l.visible = false;
-		for (const l of this.solo) {
+		for (const l of solo) {
 			l.visible = true;
 			clipLight(this.boxes.get(l) ?? null, camera);
-			this.film.add(renderer, scene, camera, target, false);
+			draw(false);
 			l.visible = false;
 		}
 		for (const [i, m] of [...emitting].entries()) m.emissiveIntensity = strengths[i];
@@ -528,6 +539,13 @@ class Film {
 		new THREE.MeshBasicMaterial({ map: this.layer.texture, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })
 	);
 
+	/** Compile the shaders one layer of `scene` needs, all side by side: drawing it would wait for one after the other. */
+	compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+		renderer.setRenderTarget(this.layer);
+		renderer.compile(scene, camera);
+		renderer.setRenderTarget(null);
+	}
+
 	/** Draw `scene` onto `target`: `first` replaces what is there, the others add to it. */
 	add(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget, first: boolean) {
 		if (this.layer.width !== target.width || this.layer.height !== target.height) this.layer.setSize(target.width, target.height);
@@ -565,6 +583,9 @@ class Film {
 		this.output.dispose();
 	}
 }
+
+/** Lamps of one kind are drawn by the same shaders. */
+const kindOf = (l: THREE.SpotLight) => (l.castShadow ? 2 : 0) + (l.map ? 1 : 0);
 
 /** Every material of `root` and what is in it, or of `root` `alone`. */
 function eachMaterial(root: THREE.Object3D, use: (m: THREE.MeshStandardMaterial) => unknown, alone = false) {

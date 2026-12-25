@@ -182,6 +182,8 @@ export async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Pa
 		macro ? 'SC_MACRO' : '',
 		macro && macroFile && hasGloss(macroFile) ? 'SC_MACRO_GLOSS' : ''
 	].filter(Boolean);
+	// Here, not below: that runs again for every kind of light.
+	const blendsByHeight = height && !isGrey(height) ? 1 : 0;
 	m.customProgramCacheKey = () => `hardSurface-${defines.join('-')}`;
 	m.onBeforeCompile = (shader) => {
 		Object.assign(shader.uniforms, {
@@ -211,7 +213,7 @@ export async function hardSurface(lib: Library, s: SubMaterialInfo, palette?: Pa
 					num('SecondaryLayerHeightBias', 0),
 					ofPrimary.num('WearDirtBlendFalloff', 0.5),
 					valuesOf(second?.sub).num('WearDirtBlendFalloff', 0.5),
-					height && !isGrey(height) ? 1 : 0
+					blendsByHeight
 				)
 			},
 			uIridescence: { value: gradient },

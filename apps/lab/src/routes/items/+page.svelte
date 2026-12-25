@@ -47,8 +47,8 @@
 		item: { kind: 'one', default: '', narrows: false }
 	});
 
-	let catalogRows = $state<ItemRow[]>([]);
-	let inventoryRows = $state<ItemRow[]>([]);
+	let catalogRows = $state.raw<ItemRow[]>([]);
+	let inventoryRows = $state.raw<ItemRow[]>([]);
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	const rows = $derived([...inventoryRows, ...catalogRows]);
 	const rowByKey = $derived(new Map(rows.map((r) => [r.key, r])));

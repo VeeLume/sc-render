@@ -36,6 +36,15 @@ function partColour(i: number): THREE.Color {
 	return new THREE.Color().setHSL((i * 0.618034) % 1, 0.55, 0.55);
 }
 
+/** Takes everything out of `group` and off the GPU. */
+function empty(group: THREE.Group) {
+	for (const child of group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+		child.geometry.dispose();
+		child.material.dispose();
+	}
+	group.clear();
+}
+
 export class Hangar {
 	readonly view: ShipView;
 	ship: HangarShip | null = null;
@@ -97,7 +106,7 @@ export class Hangar {
 	}
 
 	private buildShell(ship: HangarShip) {
-		this.shell.clear();
+		empty(this.shell);
 		ship.parts.forEach((p, i) => {
 			const g = new THREE.BufferGeometry();
 			g.setAttribute('position', new THREE.Float32BufferAttribute(p.positions.flat(), 3));
@@ -113,7 +122,7 @@ export class Hangar {
 	}
 
 	private buildBoxes(components: ShipComponent[]) {
-		this.boxes.clear();
+		empty(this.boxes);
 		this.boxByIndex.clear();
 		for (const c of components) {
 			if (!c.min || !c.max) continue;
@@ -206,14 +215,14 @@ export class Hangar {
 	}
 
 	clearMarks() {
-		this.marks.clear();
+		empty(this.marks);
 		this.highlighted.clear();
 		this.recolour();
 	}
 
 	/** A shot: the impact, the penetration along it, the components reached in red. */
 	showShot(origin: THREE.Vector3, direction: THREE.Vector3, result: ShotResult) {
-		this.marks.clear();
+		empty(this.marks);
 		this.highlighted = new Set(result.components.map((c) => c.index));
 		const radius = this.view.radius;
 		const dir = direction.clone().normalize();
@@ -241,7 +250,7 @@ export class Hangar {
 	 * shading to red the deeper it sits beyond that.
 	 */
 	showExposure(c: ShipComponent, dirs: ExposureDirection[], reach: number) {
-		this.marks.clear();
+		empty(this.marks);
 		if (!c.min || !c.max) return;
 		const t = c.transform;
 		const m = new THREE.Matrix4().set(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1);

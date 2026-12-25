@@ -3,6 +3,7 @@
 use image_dds::ddsfile::Dds;
 use serde::{Deserialize, Serialize};
 
+use crate::texture_files::TextureLevels;
 use crate::{Error, Result};
 
 /// What a texture is sampled as; decides how its channels are delivered.
@@ -51,13 +52,22 @@ pub struct Mip {
     pub data: Vec<u8>,
 }
 
-pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) -> Result<Rgba> {
-    let mut levels = decode_chain(&t.dds, max_size)?;
-    let full = Dds::read(&t.dds[..])
-        .map_err(|e| Error::Decode(e.to_string()))?
-        .get_width();
+impl TextureKind {
+    pub(crate) fn has_gloss(self) -> bool {
+        matches!(self, Self::Gloss | Self::NormalGloss)
+    }
+}
+
+pub(crate) fn decode(t: &TextureLevels, kind: TextureKind, max_size: u32) -> Result<Rgba> {
+    let full = t.full_width;
+    // Gloss by itself needs nothing of the normals it belongs to.
+    let from = match &t.gloss {
+        Some(gloss) if kind == TextureKind::Gloss => gloss,
+        _ => &t.dds,
+    };
+    let mut levels = decode_chain(from, max_size)?;
     match kind {
-        TextureKind::Color => return Ok(rgba(levels, t.is_srgb(), full)),
+        TextureKind::Color => return Ok(rgba(levels, t.srgb, full)),
         TextureKind::Normal => {
             swap_xy(&mut levels);
             for px in levels
@@ -73,7 +83,7 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
         }
         TextureKind::NormalGloss => {
             swap_xy(&mut levels);
-            let alpha = match &t.alpha {
+            let alpha = match &t.gloss {
                 Some(a) => Some(decode_chain(a, max_size)?).filter(|a| {
                     a.len() == levels.len()
                         && (a[0].width, a[0].height) == (levels[0].width, levels[0].height)
@@ -92,10 +102,7 @@ pub(crate) fn decode(t: &sc_extract::Texture, kind: TextureKind, max_size: u32) 
             }
         }
         TextureKind::Gloss => {
-            let from_alpha_file = t.alpha.is_some();
-            if let Some(a) = &t.alpha {
-                levels = decode_chain(a, max_size)?;
-            }
+            let from_alpha_file = t.gloss.is_some();
             for px in levels
                 .iter_mut()
                 .flat_map(|m| m.data.as_chunks_mut::<4>().0)

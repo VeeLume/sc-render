@@ -88,6 +88,12 @@ Nothing here may ship game data: every asset is read from the local install at r
   same way. holotable reads only the clothing type of headgear, which most hats leave empty; once it
   reads the tags, this file can go. `character_scene` applies it; after a bare `Visuals::scene` of a
   character call it yourself. An item without a model for the body is `left_out`.
+- **What loading costs** is mostly textures and shaders. `texture_files.rs` reads only a texture's
+  levels up to the size asked for and finds its files by hash; it can go once holotable does both.
+  Shaders are compiled side by side before the first draw (`compile`): a new kind of pass must do the
+  same, or the first draw waits for one after the other. A model that goes is freed with `freeModel`,
+  which keeps its shader programs for the next. The `Library` keeps every texture it has read until
+  the host calls `Library.evict`.
 - **One mesh per node and material** (`loadPiece` in `assemble.ts`): submeshes that share both are joined. Every lamp
   with a shadow or picture draws the whole figure again, so draw calls are what a stage costs.
 - **Motions** (`SceneItem.motions`, `Cell.play(id)`): whole `.caf` clips, sampled per frame in
@@ -172,7 +178,8 @@ at the `sheet.png` it names, not only at the verdicts. All of it stays in `targe
 the game's art and the player's own things, so commit cases, never pictures. `--against` a commit
 takes its TypeScript only; for a change in Rust, `run` before it and compare with that folder.
 To compare times, run a case with `frames` with and without `--of HEAD`, one right after the other:
-times from an earlier hour say how busy the computer was.
+times from an earlier hour say how busy the computer was. `--release` builds the Rust side as a host
+ships it; judge loading times only with that.
 Answers of the catalog are kept until the game or `lab-serve` changes; the first run after that
 takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
 buffers, `window_shown` or the mouse: those still need `just dev`; its Checks page covers the
