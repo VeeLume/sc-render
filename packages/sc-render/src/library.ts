@@ -3,7 +3,7 @@
 // `Library` turns its answers into three.js objects once and shares them
 // between every cell drawing from the same source.
 import * as THREE from 'three';
-import type { BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, ScenePart, SurroundingsRef } from './types';
+import type { BoneInfo, ContainerScene, HoloInfo, HoloRequest, MaterialInfo, ModelInfo, MotionStep, ScenePart, SurroundingsRef } from './types';
 
 /** Decoded pixels: RGBA8 levels, largest first, each half the one before. */
 export interface TextureData {
@@ -74,6 +74,11 @@ export interface RenderSource {
 	 */
 	motion?(skeleton: string, clip: string, over?: string | null): Promise<MotionData>;
 	/**
+	 * Animations one after the other, each fading into the next, and with
+	 * `looped` the last into the first. `Cell.playChain` needs it.
+	 */
+	chain?(skeleton: string, steps: MotionStep[], looped: boolean): Promise<MotionData>;
+	/**
 	 * Whether the window is showing, for a host whose page is not told when it
 	 * is minimised or hidden. Asked once a second while something moves.
 	 */
@@ -105,6 +110,13 @@ export interface RenderSource {
  * not. The average colour stored in the file's header agrees with the flag.
  */
 export type TextureKind = DecodeKind;
+
+/** Animations to play one after the other (`Cell.playChain`). */
+export interface MotionChain {
+	steps: MotionStep[];
+	/** The last goes over into the first, so the whole goes round without a jump. */
+	looped: boolean;
+}
 
 const libraries = new WeakMap<RenderSource, Library>();
 
@@ -199,9 +211,18 @@ export class Library {
 
 	/** A whole animation; `null` from a source that has none. Only the latest is kept. */
 	motion(skeleton: string, clip: string, over: string | null = null): Promise<MotionData | null> {
-		const key = `${skeleton}|${clip}|${over}`.toLowerCase();
+		return this.latest(`${skeleton}|${clip}|${over}`, () => this.source.motion?.(skeleton, clip, over));
+	}
+
+	/** A chain of animations; `null` from a source that has none. */
+	chain(skeleton: string, { steps, looped }: MotionChain): Promise<MotionData | null> {
+		return this.latest(`${skeleton}|${looped}|${JSON.stringify(steps)}`, () => this.source.chain?.(skeleton, steps, looped));
+	}
+
+	private latest(name: string, load: () => Promise<MotionData> | undefined): Promise<MotionData | null> {
+		const key = name.toLowerCase();
 		if (this.latestMotion?.key !== key) {
-			const data = this.source.motion?.(skeleton, clip, over) ?? Promise.resolve(null);
+			const data = load() ?? Promise.resolve(null);
 			this.latestMotion = { key, data };
 			data.catch(() => {
 				if (this.latestMotion?.data === data) this.latestMotion = null;

@@ -1,8 +1,8 @@
 //! Playing animations on a skeleton, one laid over another.
 
-use sc_extract::{AnimationClip, AnimationClips, Pose, Skeleton};
+use sc_extract::{AnimationClip, AnimationClips, BoneTransform, Pose, Skeleton};
 
-use crate::Motion;
+use crate::{Motion, MotionStep};
 
 /// A `.aim` file, one pose per frame: a `.caf` but for the names of its chunks,
 /// which `sc-extract` does not know.
@@ -125,16 +125,70 @@ fn travel(skeleton: &Skeleton, stance: Option<&AnimationClip>, clip: &AnimationC
 }
 
 /// `base` over the first frame of `stance`, and `top` over that.
-pub(crate) fn sample(
-    skeleton: &Skeleton,
-    stance: Option<&AnimationClip>,
-    base: &AnimationClip,
-    top: Option<&AnimationClip>,
-) -> Motion {
-    let total = total(length(base), top.map_or(0.0, length));
-    let fps = u32::from(base.fps.max(1));
-    let steps = (total * fps as f32).round() as u32;
-    let way = travel(skeleton, stance, base);
+pub(crate) struct Layers {
+    stance: Option<AnimationClip>,
+    base: AnimationClip,
+    top: Option<AnimationClip>,
+    /// Seconds until all of them are back at their start; none for a held pose.
+    total: f32,
+    way: [f32; 2],
+}
+
+impl Layers {
+    pub(crate) fn new(
+        skeleton: &Skeleton,
+        stance: Option<AnimationClip>,
+        base: AnimationClip,
+        top: Option<AnimationClip>,
+    ) -> Self {
+        Self {
+            total: total(length(&base), top.as_ref().map_or(0.0, length)),
+            way: travel(skeleton, stance.as_ref(), &base),
+            stance,
+            base,
+            top,
+        }
+    }
+
+    /// Take the pose at `at` (`0..=1`); returns where along the ground the clip has gone by then.
+    fn apply(&self, pose: &mut Pose, at: f32) -> [f32; 2] {
+        pose.reset();
+        if let Some(stance) = &self.stance {
+            pose.apply(stance, 0.0, 1.0);
+        }
+        for clip in std::iter::once(&self.base).chain(&self.top) {
+            pose.apply(clip, frame_at(clip, at, self.total), 1.0);
+        }
+        let last = f32::from(self.base.last_frame().max(1));
+        let gone = frame_at(&self.base, at, self.total) / last;
+        self.way.map(|w| w * gone)
+    }
+
+    /// [`Self::apply`] at a moment of a step that plays them: over and over from its start.
+    fn apply_in(&self, pose: &mut Pose, start: f32, seconds: f32) -> [f32; 2] {
+        if self.total == 0.0 {
+            return self.apply(pose, 0.0);
+        }
+        let turns = (start + seconds) / self.total;
+        // A round that is just over shows its end, not the start of the next.
+        let over = seconds > 0.0 && turns.fract() < 1e-4;
+        self.apply(pose, if over { 1.0 } else { turns.fract() })
+    }
+}
+
+/// Add every bone's place, held back by how far the clip has `gone`.
+fn push(data: &mut Vec<f32>, pose: &Pose, gone: [f32; 2]) {
+    for bone in pose.model_space() {
+        let [x, y, z] = bone.position;
+        data.extend([x - gone[0], y - gone[1], z]);
+        data.extend(bone.rotation);
+    }
+}
+
+/// Every frame of one round.
+pub(crate) fn sample(skeleton: &Skeleton, layers: &Layers) -> Motion {
+    let fps = u32::from(layers.base.fps.max(1));
+    let steps = (layers.total * fps as f32).round() as u32;
     let mut pose = Pose::new(skeleton);
     let mut data = Vec::with_capacity((steps as usize + 1) * skeleton.bones.len() * Motion::STRIDE);
     for step in 0..=steps {
@@ -143,26 +197,112 @@ pub(crate) fn sample(
         } else {
             step as f32 / steps as f32
         };
-        pose.reset();
-        if let Some(stance) = stance {
-            pose.apply(stance, 0.0, 1.0);
-        }
-        for clip in std::iter::once(base).chain(top) {
-            pose.apply(clip, frame_at(clip, at, total), 1.0);
-        }
-        // Part of the way gone in this round of the clip.
-        let gone = frame_at(base, at, total) / f32::from(base.last_frame().max(1));
-        for bone in pose.model_space() {
-            let [x, y, z] = bone.position;
-            data.extend([x - way[0] * gone, y - way[1] * gone, z]);
-            data.extend(bone.rotation);
-        }
+        let gone = layers.apply(&mut pose, at);
+        push(&mut data, &pose, gone);
     }
     Motion {
         fps,
         frames: steps + 1,
         bones: skeleton.bones.len() as u32,
         data,
+    }
+}
+
+/// When a step of a chain plays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Span {
+    from: f32,
+    length: f32,
+    /// Seconds it takes to come in over the one before it.
+    fade: f32,
+}
+
+/// When each step plays, and how long all of them do. Two neighbours overlap by
+/// the first one's `blend`, but by no more than half of either, so there are
+/// never three at once. With `looped` the last goes over into the first, which
+/// is then already under way when the chain ends.
+fn spans(steps: &[MotionStep], looped: bool) -> (Vec<Span>, f32) {
+    // A step without a length still shows its frame.
+    let lengths: Vec<f32> = steps.iter().map(|s| s.length.max(CHAIN_FRAME)).collect();
+    let fade = |i: usize| {
+        let before = (i + steps.len() - 1) % steps.len();
+        if i == 0 && !looped {
+            return 0.0;
+        }
+        let half = lengths[before].min(lengths[i]) / 2.0;
+        steps[before].blend.clamp(0.0, half)
+    };
+    let mut out = Vec::with_capacity(steps.len());
+    let mut end = 0.0;
+    for (i, &length) in lengths.iter().enumerate() {
+        let from = if i == 0 { 0.0 } else { end - fade(i) };
+        out.push(Span {
+            from,
+            length,
+            fade: fade(i),
+        });
+        end = from + length;
+    }
+    let total = if steps.is_empty() { 0.0 } else { end - fade(0) };
+    (out, total)
+}
+
+const CHAIN_FPS: u32 = 30;
+const CHAIN_FRAME: f32 = 1.0 / CHAIN_FPS as f32;
+
+/// The steps one after the other, each fading into the next.
+pub(crate) fn chain(
+    skeleton: &Skeleton,
+    steps: &[MotionStep],
+    layers: &[Layers],
+    looped: bool,
+) -> Motion {
+    let (spans, total) = spans(steps, looped);
+    let frames = (total * CHAIN_FPS as f32).round().max(1.0) as u32;
+    let mut data =
+        Vec::with_capacity((frames as usize + 1) * skeleton.bones.len() * Motion::STRIDE);
+    let (mut pose, mut other) = (Pose::new(skeleton), Pose::new(skeleton));
+    // Takes the blend of two poses as its bones' own places, to put them together again.
+    let mut mixed = skeleton.clone();
+    for frame in 0..=frames {
+        let t = frame as f32 / frames as f32 * total;
+        let i = spans.iter().rposition(|s| s.from <= t).unwrap_or(0);
+        let span = spans[i];
+        let since = t - span.from;
+        let gone = layers[i].apply_in(&mut pose, steps[i].start, since.min(span.length));
+        if since >= span.fade {
+            push(&mut data, &pose, gone);
+            continue;
+        }
+        let before = (i + spans.len() - 1) % spans.len();
+        let late = spans[before].length - span.fade + since;
+        let left = layers[before].apply_in(&mut other, steps[before].start, late);
+        let k = since / span.fade;
+        let k = k * k * (3.0 - 2.0 * k);
+        for ((bone, a), b) in mixed.bones.iter_mut().zip(other.local()).zip(pose.local()) {
+            let BoneTransform { rotation, position } = mix(a, b, k);
+            (bone.local_rotation, bone.local_position) = (rotation, position);
+        }
+        let gone = std::array::from_fn(|i| left[i] + (gone[i] - left[i]) * k);
+        push(&mut data, &Pose::new(&mixed), gone);
+    }
+    Motion {
+        fps: CHAIN_FPS,
+        frames: frames + 1,
+        bones: skeleton.bones.len() as u32,
+        data,
+    }
+}
+
+/// From `a` (0) to `b` (1), turning the short way round.
+fn mix(a: &BoneTransform, b: &BoneTransform, k: f32) -> BoneTransform {
+    let dot: f32 = a.rotation.iter().zip(b.rotation).map(|(a, b)| a * b).sum();
+    let to = if dot < 0.0 { -k } else { k };
+    let sum: [f32; 4] = std::array::from_fn(|i| a.rotation[i] * (1.0 - k) + b.rotation[i] * to);
+    let size = sum.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+    BoneTransform {
+        rotation: sum.map(|v| v / size),
+        position: std::array::from_fn(|i| a.position[i] + (b.position[i] - a.position[i]) * k),
     }
 }
 
@@ -279,11 +419,72 @@ mod tests {
     #[test]
     fn a_walk_stays_on_the_spot_and_a_step_aside_does_not() {
         let hips_at_the_end = |x| {
-            let m = sample(&skeleton(), None, &moving(&[0], x), None);
+            let s = skeleton();
+            let m = sample(&s, &Layers::new(&s, None, moving(&[0], x), None));
             m.data[(m.frames as usize - 1) * m.bones as usize * Motion::STRIDE]
         };
         assert!(hips_at_the_end(2.0).abs() < 1e-5);
         assert!((hips_at_the_end(0.3) - 0.3).abs() < 1e-5);
+    }
+
+    fn step(length: f32, blend: f32) -> MotionStep {
+        MotionStep {
+            clip: String::new(),
+            over: None,
+            start: 0.0,
+            length,
+            blend,
+        }
+    }
+
+    #[test]
+    fn neighbours_overlap_by_their_blend() {
+        let steps = [step(2.0, 0.5), step(1.0, 9.0), step(4.0, 1.0)];
+        let (s, total) = spans(&steps, false);
+        // The second blend is cut to half of the shorter one.
+        assert_eq!([s[0].from, s[1].from, s[2].from], [0.0, 1.5, 2.0]);
+        assert_eq!([s[0].fade, s[1].fade, s[2].fade], [0.0, 0.5, 0.5]);
+        assert_eq!(total, 6.0);
+        // Going round, the last overlaps the first too.
+        let (s, total) = spans(&steps, true);
+        assert_eq!((s[0].fade, total), (1.0, 5.0));
+        assert_eq!(spans(&[], true).1, 0.0);
+    }
+
+    #[test]
+    fn a_chain_moves_without_a_jump_and_ends_where_it_starts() {
+        let s = skeleton();
+        // One second to 0.3 m aside, and one that stays at 0.2 m.
+        let mut still = moving(&[0], 0.2);
+        still.channels[0].positions.remove(0);
+        let layers = |c: AnimationClip| Layers::new(&s, None, c, None);
+        let all = [layers(moving(&[0], 0.3)), layers(still)];
+        let m = chain(&s, &[step(1.0, 0.4), step(1.0, 0.4)], &all, true);
+        assert_eq!((m.fps, m.frames), (30, 37));
+        let hips = |f: usize| m.data[f * m.bones as usize * Motion::STRIDE];
+        assert!((hips(0) - hips(36)).abs() < 1e-5);
+        let steps = (1..37).map(|f| (hips(f) - hips(f - 1)).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.04);
+        // Without going round it starts and ends as the clips do.
+        let m = chain(&s, &[step(1.0, 0.0), step(1.0, 0.0)], &all, false);
+        let hips = |f: usize| m.data[f * m.bones as usize * Motion::STRIDE];
+        assert_eq!((m.frames, hips(0)), (61, 0.0));
+        assert!((hips(60) - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_step_goes_round_and_ends_at_the_end() {
+        let s = skeleton();
+        let l = Layers::new(&s, None, moving(&[0], 0.3), None);
+        let mut pose = Pose::new(&s);
+        let mut at = |start, seconds| {
+            l.apply_in(&mut pose, start, seconds);
+            pose.local()[0].position[0]
+        };
+        assert!((at(0.0, 1.0) - 0.3).abs() < 1e-3);
+        assert!((at(0.0, 1.5) - 0.15).abs() < 1e-3);
+        assert!((at(0.5, 0.25) - 0.225).abs() < 1e-3);
+        assert!(at(0.0, 0.0).abs() < 1e-6);
     }
 
     #[test]

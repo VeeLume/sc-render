@@ -1,32 +1,34 @@
 <script lang="ts">
 	/**
-	 * Player ships with their stock loadout and interior, drawn in the hangar
-	 * view, sliced on demand, with the damage model on top: colour the hull by
-	 * damage part or see through it,
-	 * show the component boxes, click the hull to fire the chosen gun at that
-	 * point (shield, armour, hull part, penetration, components reached), or
-	 * pick a component and sweep the directions it can be hit from.
+	 * Player ships with their stock loadout and interior. The View tab draws
+	 * them as the hangar does, sliced on demand. The Damage tab puts the
+	 * damage model on top: click the hull to fire a gun at that point (shield,
+	 * armour, hull part, penetration, components reached), or pick a component
+	 * and see from where it can be hit.
 	 */
-	import { untrack } from 'svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import * as THREE from 'three';
-	import { Placeholder, Segmented, Surface, createBrowseState, storedValue, type Row, type SortDef } from '@veelume/ui';
+	import { Button, Placeholder, Segmented, Select, Surface, createBrowseState, type Row, type SortDef } from '@veelume/ui';
 	import type { ShipMode, SliceAxis } from '@veelume/sc-render';
 	import type { Hangar } from '$lib/hangar';
-	import HangarView from '$lib/components/HangarView.svelte';
-	import Slider from '$lib/components/Slider.svelte';
+	import Check from '$lib/components/Check.svelte';
 	import Facts from '$lib/components/Facts.svelte';
-	import RenderLog from '$lib/components/RenderLog.svelte';
+	import HangarView from '$lib/components/HangarView.svelte';
+	import Section from '$lib/components/Section.svelte';
+	import Slider from '$lib/components/Slider.svelte';
+	import Workbench from '$lib/components/Workbench.svelte';
 	import {
 		commands,
 		type ExposureDirection,
-		type ShipComponent,
 		type HangarShip,
+		type ShipComponent,
 		type ShotResult,
 		type WeaponSummary
 	} from '$lib/bindings';
+	import { Drawing, answer } from '$lib/drawing.svelte';
+	import { storedChoice, storedText } from '$lib/stored.svelte';
 
-	type ShipRow = Row & { guid: string; record: string; listing: string };
+	type ShipRow = Row & { guid: string; record: string };
 
 	const browse = createBrowseState({
 		q: { kind: 'text' },
@@ -36,29 +38,26 @@
 	let rows = $state<ShipRow[]>([]);
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	const rowByKey = $derived(new Map(rows.map((r) => [r.key, r])));
-	const sorts: SortDef<ShipRow>[] = [
-		{ value: 'name', label: 'Name', compare: (a, b) => a.title.localeCompare(b.title) }
-	];
+	const sorts: SortDef<ShipRow>[] = [{ value: 'name', label: 'Name', compare: (a, b) => a.title.localeCompare(b.title) }];
 	const descriptor = $derived({
 		sources: () => rows,
 		derive: (rs: ShipRow[]) => rs,
-		searchIn: (r: ShipRow) => [r.title, r.record],
+		searchIn: (r: ShipRow) => [r.title, r.record, r.subtitle],
 		facets: [],
 		sorts
 	});
 	const active = $derived(browse.values.ship || null);
 
+	const drawing = new Drawing();
+	const tab = storedChoice('ships.tab', ['view', 'damage']);
 	let hangar = $state<Hangar | null>(null);
-	let view = $state<HangarShip | null>(null);
-	let log = $state<string[]>([]);
-	let busy = $state(false);
-	let error = $state<string | null>(null);
+	let shown = $state.raw<HangarShip | null>(null);
 
+	// The View tab.
 	let mode = $state<ShipMode>('holo');
+	/** The hull is changing over to another mode. */
+	let changing = $state(false);
 	let holoOpacity = $state(0.22);
-	let showBoxes = $state(false);
-	let allBoxes = $state(false);
-	let showShell = $state(false);
 	let showInterior = $state(true);
 	let sliceAxis = $state<SliceAxis>('off');
 	let sliceAt = $state(0.5);
@@ -66,7 +65,7 @@
 	const applySlice = () => hangar?.setSlice(sliceAxis, sliceAt, sliceFlip);
 	/** The locations to show a ship in, id and label; the picked one, `''` for the studio light. */
 	let places = $state<[string, string][]>([]);
-	const place = storedValue('ships.location', '', (v): v is string => typeof v === 'string');
+	const place = storedText('ships.location');
 	/** What the view was last given, so another ship does not load it again. */
 	let placed: string | null = '';
 	async function applyPlace() {
@@ -74,65 +73,85 @@
 		if (!hangar || mode !== 'materials' || place.value === placed) return;
 		placed = place.value;
 		try {
-			const res = placed ? await commands.location(placed) : null;
-			if (res && res.status !== 'ok') throw new Error(res.error);
-			await hangar.view.setLocation(res ? res.data : null);
+			await hangar.view.setLocation(placed ? await answer(commands.location(placed)) : null);
 		} catch (e) {
 			placed = null;
-			error = String(e);
+			throw e;
 		}
 	}
+
+	async function setMode(next: ShipMode) {
+		mode = next;
+		changing = true;
+		drawing.error = null;
+		try {
+			await hangar?.setMode(next);
+			await applyPlace();
+		} catch (e) {
+			drawing.fail(e);
+		} finally {
+			if (mode === next) changing = false;
+		}
+	}
+
+	// The Damage tab.
+	let showBoxes = $state(false);
+	let allBoxes = $state(false);
+	let showShell = $state(false);
 	/** What a click does. */
 	let tool = $state<'shoot' | 'select'>('shoot');
-
 	let weapons = $state<WeaponSummary[]>([]);
-	const weaponPick = storedValue('ships.weapon', '', (v): v is string => typeof v === 'string');
-	const weapon = $derived(weapons.find((w) => w.record === weaponPick.value) ?? null);
+	const weaponPick = storedText('ships.weapon');
+	const weapon = $derived(weapons.find((w) => w.record === weaponPick.value) ?? weapons[0] ?? null);
 	let armor = $state(1);
 	let shield = $state(0);
-
-	let shot = $state<ShotResult | null>(null);
-	let selected = $state<ShipComponent | null>(null);
-	let exposure = $state<ExposureDirection[] | null>(null);
-	/** Penetration the exposure colours by: the gun's, else 1.7 m (a size-5 cannon). */
+	let shot = $state.raw<ShotResult | null>(null);
+	let selected = $state.raw<ShipComponent | null>(null);
+	let exposure = $state.raw<ExposureDirection[] | null>(null);
+	/** Penetration the exposure is coloured by: the gun's, else 1.7 m (a cannon of size 5). */
 	const reach = $derived(weapon?.penetration ?? 1.7);
+	$effect(() => {
+		if (selected && exposure) hangar?.showExposure(selected, exposure, reach);
+	});
 
-	const paneOpen = storedValue('ships.pane.open', true, (v): v is boolean => typeof v === 'boolean');
-	const paneWidth = storedValue<number | null>(
-		'ships.pane.width',
-		null,
-		(v): v is number | null => v === null || typeof v === 'number'
-	);
+	/** Take the marks of the last shot or component off the ship. */
+	function clearDamage() {
+		[shot, selected, exposure] = [null, null, null];
+		hangar?.clearMarks();
+		hangar?.select(null);
+	}
 
-	let request = 0;
-	async function render(row: ShipRow) {
-		if (!hangar) return;
-		const mine = ++request;
-		busy = true;
-		error = null;
-		shot = null;
-		selected = null;
-		exposure = null;
-		try {
-			const res = await commands.shipView(row.guid);
-			if (res.status !== 'ok') throw new Error(res.error);
-			if (mine !== request || !hangar) return;
-			log = await hangar.show(res.data);
-			view = res.data;
+	/** Boxes and shell are the Damage tab's. */
+	function applyDamage() {
+		const on = tab.value === 'damage';
+		hangar?.setBoxes(on && showBoxes);
+		hangar?.setAllBoxes(allBoxes);
+		hangar?.setShell(on && showShell);
+	}
+
+	function openTab(next: 'view' | 'damage') {
+		tab.value = next;
+		if (next === 'view') clearDamage();
+		applyDamage();
+	}
+
+	const render = (row: ShipRow) =>
+		drawing.run(async (current) => {
+			if (!hangar) return;
+			clearDamage();
+			const ship = await answer(commands.shipView(row.guid));
+			if (!current() || !hangar) return;
+			const log = await hangar.show(ship);
+			if (!current() || !hangar) return;
+			drawing.log = log;
+			shown = ship;
 			hangar.setHoloOpacity(holoOpacity);
 			await hangar.setMode(mode);
 			await applyPlace();
-			hangar.setBoxes(showBoxes);
-			hangar.setAllBoxes(allBoxes);
-			hangar.setShell(showShell);
+			applyDamage();
 			hangar.setInterior(showInterior);
 			applySlice();
-		} catch (e) {
-			error = String(e);
-		} finally {
-			if (mine === request) busy = false;
-		}
-	}
+		});
 
 	let lastActive: string | null = null;
 	$effect(() => {
@@ -147,32 +166,31 @@
 	});
 
 	async function pick(x: number, y: number) {
-		if (!hangar || !view) return;
+		if (!hangar || !shown || tab.value !== 'damage') return;
 		if (tool === 'select') {
 			const i = hangar.componentAt(x, y);
-			selectComponent(i == null ? null : (view.components.find((c) => c.index === i) ?? null));
+			selectComponent(shown.components.find((c) => c.index === i) ?? null);
 			return;
 		}
-		if (!weapon) {
-			error = 'Pick a gun to shoot with.';
-			return;
+		if (!weapon) return;
+		const { origin, direction } = hangar.rayAt(x, y);
+		drawing.error = null;
+		try {
+			const result = await answer(
+				commands.shipHit(shown.scene.id, {
+					origin: origin.toArray() as [number, number, number],
+					direction: direction.toArray() as [number, number, number],
+					weapon: weapon.record,
+					armor,
+					shield
+				})
+			);
+			exposure = null;
+			shot = result;
+			hangar?.showShot(origin, direction, result);
+		} catch (e) {
+			drawing.fail(e);
 		}
-		const ray = hangar.rayAt(x, y);
-		const res = await commands.shipHit(view.scene.id, {
-			origin: ray.origin.toArray() as [number, number, number],
-			direction: ray.direction.toArray() as [number, number, number],
-			weapon: weapon.record,
-			armor,
-			shield
-		});
-		if (res.status !== 'ok') {
-			error = res.error;
-			return;
-		}
-		error = null;
-		shot = res.data;
-		exposure = null;
-		hangar.showShot(ray.origin, ray.direction, res.data);
 	}
 
 	function selectComponent(c: ShipComponent | null) {
@@ -181,52 +199,51 @@
 		hangar?.select(c?.index ?? null);
 	}
 
+	let sweeping = $state(false);
 	async function sweep() {
-		if (!hangar || !view || !selected) return;
-		busy = true;
-		const res = await commands.shipExposure(view.scene.id, selected.index, 1500);
-		busy = false;
-		if (res.status !== 'ok') {
-			error = res.error;
-			return;
+		if (!shown || !selected) return;
+		const of = selected;
+		sweeping = true;
+		drawing.error = null;
+		try {
+			const directions = await answer(commands.shipExposure(shown.scene.id, of.index, 1500));
+			if (selected !== of) return;
+			shot = null;
+			exposure = directions;
+		} catch (e) {
+			drawing.fail(e);
+		} finally {
+			sweeping = false;
 		}
-		exposure = res.data;
-		shot = null;
-		hangar.showExposure(selected, res.data, reach);
 	}
 
 	onMount(() => {
 		(async () => {
-			const [ships, guns] = await Promise.all([commands.listShips(), commands.shipWeapons()]);
-			if (ships.status !== 'ok') {
-				error = ships.error;
+			try {
+				const [ships, guns, spots] = await Promise.all([
+					answer(commands.listShips()),
+					commands.shipWeapons(),
+					commands.listLocations()
+				]);
+				rows = ships.map((s) => ({ key: s.guid, title: s.label, subtitle: s.listing, guid: s.guid, record: s.record }));
+				if (guns.status === 'ok') weapons = guns.data;
+				if (spots.status === 'ok') places = spots.data;
+				status = 'ready';
+			} catch (e) {
+				drawing.fail(e);
 				status = 'error';
-				return;
 			}
-			rows = ships.data.map((s) => ({
-				key: s.guid,
-				title: s.label,
-				subtitle: `${s.listing} · ${s.record}`,
-				guid: s.guid,
-				record: s.record,
-				listing: s.listing
-			}));
-			if (guns.status === 'ok') weapons = guns.data;
-			const spots = await commands.listLocations();
-			if (spots.status === 'ok') places = spots.data;
-			status = 'ready';
 		})();
 	});
 
 	const fmt = (n: number, d = 1) => n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
-	const hullHp = $derived(view ? view.parts.reduce((s, p) => s + p.hp, 0) : 0);
 	const facts = $derived(
-		view
+		shown
 			? [
-					{ label: 'Name', value: view.scene.label },
-					{ label: 'Hull HP', value: fmt(hullHp, 0) },
-					{ label: 'Damage parts', value: String(view.parts.filter((p) => p.name).length) },
-					{ label: 'Components', value: `${view.components.filter((c) => c.health != null).length} damageable of ${view.components.length}` }
+					{ label: 'Name', value: shown.scene.label },
+					{ label: 'Hull HP', value: fmt(shown.parts.reduce((s, p) => s + p.hp, 0), 0) },
+					{ label: 'Damage parts', value: String(shown.parts.filter((p) => p.name).length) },
+					{ label: 'Components', value: `${shown.components.filter((c) => c.health != null).length} damageable of ${shown.components.length}` }
 				]
 			: []
 	);
@@ -234,8 +251,11 @@
 		const i = hangar?.parts.indexOf(name) ?? -1;
 		return i < 0 ? '#6a6f78' : `#${new THREE.Color().setHSL((i * 0.618034) % 1, 0.55, 0.55).getHexString()}`;
 	};
-	const sizes = $derived([...new Set(weapons.map((w) => w.size))].sort((a, b) => a - b));
-	const best = $derived(exposure ? exposure.slice(0, 5) : []);
+	const guns = $derived(
+		[...weapons]
+			.sort((a, b) => a.size - b.size)
+			.map((w) => ({ value: w.record, label: w.label, group: `Size ${w.size}`, detail: w.penetration ? `${fmt(w.penetration, 2)} m` : undefined }))
+	);
 	const within = $derived(exposure ? exposure.filter((e) => e.depth <= reach).length : 0);
 </script>
 
@@ -246,96 +266,70 @@
 		{/snippet}
 
 		{#snippet detail()}
-			<Surface.Supporting
-				title="Damage"
-				open={paneOpen.value}
-				onopen={(next) => (paneOpen.value = next)}
-				width={paneWidth.value}
-				onresize={(next) => (paneWidth.value = next)}
-			>
-				{#snippet main()}
-					<div class="relative h-full">
-						<HangarView bind:hangar {busy} onpick={pick} />
-						{#if !view && !busy}
-							<div class="pointer-events-none absolute inset-0 grid">
-								<Placeholder>Pick a ship to render it.</Placeholder>
-							</div>
-						{/if}
-					</div>
+			<Workbench id="ships" title="Ship" {drawing} padded={false}>
+				{#snippet view()}
+					<HangarView bind:hangar busy={drawing.busy || changing || sweeping} onpick={pick} />
+					{#if !shown && !drawing.busy}
+						<div class="pointer-events-none absolute inset-0 grid">
+							<Placeholder>Pick a ship to render it.</Placeholder>
+						</div>
+					{/if}
 				{/snippet}
-				{#snippet pane()}
-					<div class="flex h-full min-w-0 flex-col gap-5 overflow-y-auto text-sm">
-						{#if view}<Facts {facts} />{/if}
 
-						<section class="grid gap-3">
-							<h3 class="font-medium">Hull</h3>
-							<Segmented
-								options={[
-									{ value: 'holo', label: 'Holo' },
-									{ value: 'materials', label: 'Materials' },
-									{ value: 'parts', label: 'Parts' },
-									{ value: 'xray', label: 'X-ray' }
-								]}
-								value={mode}
-								onchange={async (v) => {
-									mode = v as ShipMode;
-									busy = true;
-									await hangar?.setMode(mode);
-									await applyPlace();
-									busy = false;
+				{#snippet pane()}
+					<Segmented
+						options={[
+							{ value: 'view', label: 'View' },
+							{ value: 'damage', label: 'Damage' }
+						]}
+						value={tab.value}
+						onchange={(v) => openTab(v as 'view' | 'damage')}
+					/>
+					<Section title="Hull">
+						<Segmented
+							options={[
+								{ value: 'holo', label: 'Holo' },
+								{ value: 'materials', label: 'Materials' },
+								{ value: 'parts', label: 'Parts' },
+								{ value: 'xray', label: 'X-ray' }
+							]}
+							value={mode}
+							onchange={(v) => setMode(v as ShipMode)}
+						/>
+						{#if mode === 'holo'}
+							<Slider
+								label="Hull opacity"
+								bind:value={holoOpacity}
+								min={0}
+								max={1}
+								step={0.01}
+								oninput={() => hangar?.setHoloOpacity(holoOpacity)}
+							/>
+						{:else if mode === 'materials'}
+							<Select
+								label="Light"
+								options={[{ value: '', label: 'Studio light' }, ...places.map(([id, label]) => ({ value: id, label }))]}
+								value={place.value}
+								onchange={(v) => {
+									place.value = v;
+									setMode(mode);
 								}}
 							/>
-							{#if mode === 'holo'}
-								<Slider
-									label="Hull opacity"
-									bind:value={holoOpacity}
-									min={0}
-									max={1}
-									step={0.01}
-									oninput={() => hangar?.setHoloOpacity(holoOpacity)}
-								/>
-							{:else if mode === 'materials'}
-								<label class="grid gap-1">
-									<span>Light</span>
-									<select class="h-9 rounded-md border bg-background px-2" bind:value={place.value} onchange={applyPlace}>
-										<option value="">Studio</option>
-										{#each places as [id, label] (id)}
-											<option value={id}>{label}</option>
-										{/each}
-									</select>
-								</label>
-							{/if}
-							<label class="flex items-center gap-2">
-								<input type="checkbox" bind:checked={showBoxes} onchange={() => hangar?.setBoxes(showBoxes)} />
-								Component boxes
-							</label>
-							<label class="flex items-center gap-2 pl-5">
-								<input type="checkbox" bind:checked={allBoxes} disabled={!showBoxes} onchange={() => hangar?.setAllBoxes(allBoxes)} />
-								Every item, not only the damageable
-							</label>
-							<label class="flex items-center gap-2">
-								<input type="checkbox" bind:checked={showShell} onchange={() => hangar?.setShell(showShell)} />
-								Collision shell (what shots hit)
-							</label>
-							{#if view && mode !== 'materials'}
-								<ul class="grid max-h-40 gap-0.5 overflow-y-auto text-xs">
-									{#each view.parts.filter((p) => p.name) as p (p.name)}
-										<li class="flex items-center gap-2">
-											<span class="size-3 shrink-0 rounded-sm" style="background: {partSwatch(p.name)}"></span>
-											<span class="truncate">{p.name}</span>
-											<span class="ml-auto text-muted-foreground tabular-nums">{fmt(p.hp, 0)} HP</span>
-										</li>
-									{/each}
-								</ul>
-							{/if}
-						</section>
+						{:else if mode === 'parts' && shown}
+							<ul class="grid max-h-48 gap-0.5 overflow-y-auto text-xs">
+								{#each shown.parts.filter((p) => p.name) as p (p.name)}
+									<li class="flex items-center gap-2">
+										<span class="size-3 shrink-0 rounded-sm" style="background: {partSwatch(p.name)}"></span>
+										<span class="truncate">{p.name}</span>
+										<span class="ml-auto text-muted-foreground tabular-nums">{fmt(p.hp, 0)} HP</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</Section>
 
-						<section class="grid gap-3">
-							<h3 class="font-medium">Slice</h3>
-							<label class="flex items-center gap-2">
-								<input type="checkbox" bind:checked={showInterior} onchange={() => hangar?.setInterior(showInterior)} />
-								Interior <span class="text-xs text-muted-foreground">(in X-ray or when sliced)</span>
-							</label>
+					{#if tab.value === 'view'}
+						<Section title="Slice">
 							<Segmented
 								options={[
 									{ value: 'off', label: 'Off' },
@@ -351,47 +345,39 @@
 							/>
 							{#if sliceAxis !== 'off'}
 								<Slider label="Cut at" bind:value={sliceAt} min={0} max={1} step={0.005} digits={3} oninput={applySlice} />
-								<label class="flex items-center gap-2">
-									<input type="checkbox" bind:checked={sliceFlip} onchange={applySlice} />
-									Keep the other side
-								</label>
+								<Check bind:checked={sliceFlip} onchange={applySlice}>Keep the other side</Check>
 							{/if}
-						</section>
+							<Check bind:checked={showInterior} onchange={(on) => hangar?.setInterior(on)}>Interior</Check>
+							<p class="text-xs text-muted-foreground">The interior shows in X-ray or once the hull is cut.</p>
+						</Section>
+						{#if shown}<Facts {facts} />{/if}
+					{:else}
+						<Section title="Show">
+							<Check bind:checked={showBoxes} onchange={applyDamage}>Component boxes</Check>
+							<Check bind:checked={allBoxes} disabled={!showBoxes} onchange={applyDamage}>Those without health, too</Check>
+							<Check bind:checked={showShell} onchange={applyDamage}>Collision shell, which shots hit</Check>
+						</Section>
 
-						<section class="grid gap-3">
-							<h3 class="font-medium">Click</h3>
+						<Section title="A click on the hull">
 							<Segmented
 								options={[
-									{ value: 'shoot', label: 'Shoot' },
-									{ value: 'select', label: 'Select component' }
+									{ value: 'shoot', label: 'Shoots' },
+									{ value: 'select', label: 'Selects a component' }
 								]}
 								value={tool}
-								onchange={(v) => (tool = v as 'shoot' | 'select')}
+								onchange={(v) => (tool = v as typeof tool)}
 							/>
-							<label class="grid gap-1">
-								<span>Gun</span>
-								<select class="h-9 rounded-md border bg-background px-2" bind:value={weaponPick.value}>
-									<option value="">—</option>
-									{#each sizes as s (s)}
-										<optgroup label="Size {s}">
-											{#each weapons.filter((w) => w.size === s) as w (w.record)}
-												<option value={w.record}>{w.label}{w.penetration ? ` · ${fmt(w.penetration, 2)} m` : ''}</option>
-											{/each}
-										</optgroup>
-									{/each}
-								</select>
-							</label>
+							<Select label="Gun" options={guns} value={weapon?.record ?? ''} placeholder="No guns" onchange={(v) => (weaponPick.value = v)} />
 							<Slider label="Armour" bind:value={armor} min={0} max={1} step={0.01} />
 							<Slider label="Shield face" bind:value={shield} min={0} max={1} step={0.01} />
-						</section>
+						</Section>
 
 						{#if shot}
-							<section class="grid gap-2">
-								<h3 class="font-medium">Shot</h3>
+							<Section title="Shot">
 								{#if shot.point}
 									<Facts
 										facts={[
-											{ label: 'Part', value: shot.part || '—' },
+											{ label: 'Part', value: shot.part || 'none' },
 											{ label: 'Shield took', value: fmt(shot.shield_taken, 2) },
 											{ label: 'Passed', value: fmt(shot.passed, 2) },
 											{ label: 'Past armour', value: fmt(shot.after_armor, 2) },
@@ -401,9 +387,9 @@
 										]}
 									/>
 									{#each shot.components as c (c.index)}
-										<p class="text-xs">
-											<span class="text-[#ff5a4f]">■</span>
-											{c.label} at {fmt(c.depth, 2)} m: {fmt(c.damage, 1)}
+										<p class="flex items-center gap-2 text-xs">
+											<span class="size-3 shrink-0 rounded-sm bg-[#ff5a4f]"></span>
+											{c.label} at {fmt(c.depth, 2)} m takes {fmt(c.damage, 1)}
 										</p>
 									{:else}
 										<p class="text-xs text-muted-foreground">No component reached.</p>
@@ -411,38 +397,35 @@
 								{:else}
 									<p class="text-muted-foreground">Missed the hull.</p>
 								{/if}
-							</section>
+							</Section>
 						{/if}
 
 						{#if selected}
-							<section class="grid gap-2">
-								<h3 class="font-medium">Component</h3>
+							<Section title="Component">
 								<Facts
 									facts={[
 										{ label: 'Name', value: selected.label },
 										{ label: 'Port', value: selected.path, mono: true },
-										{ label: 'Type', value: selected.kind || '—' },
-										{ label: 'HP', value: selected.health != null ? fmt(selected.health, 0) : 'not damageable' }
+										{ label: 'Type', value: selected.kind || 'unknown' },
+										{ label: 'HP', value: selected.health != null ? fmt(selected.health, 0) : 'cannot be damaged' }
 									]}
 								/>
-								<button class="h-9 rounded-md border px-3 hover:bg-accent" onclick={sweep}>Attack directions</button>
+								<Button variant="outline" disabled={sweeping} onclick={sweep}>Where can it be hit from?</Button>
 								{#if exposure}
 									<p class="text-xs text-muted-foreground">
-										{within} of {exposure.length} directions within {fmt(reach, 2)} m (green); shallowest:
+										{within} of {exposure.length} directions reach it within {fmt(reach, 2)} m, drawn in green. The shallowest:
 									</p>
-									{#each best as e, i (i)}
+									{#each exposure.slice(0, 5) as e, i (i)}
 										<p class="text-xs tabular-nums">
-											{fmt(e.depth, 2)} m through {e.part ?? '—'}, from ({e.direction.map((c) => fmt(-c, 2)).join(', ')})
+											{fmt(e.depth, 2)} m through {e.part ?? 'no part'}, from ({e.direction.map((c) => fmt(-c, 2)).join(', ')})
 										</p>
 									{/each}
 								{/if}
-							</section>
+							</Section>
 						{/if}
-
-						<RenderLog lines={log} {error} />
-					</div>
+					{/if}
 				{/snippet}
-			</Surface.Supporting>
+			</Workbench>
 		{/snippet}
 	</Surface.Split>
 </Surface.Root>

@@ -6,6 +6,7 @@ description = "The renderer's source and the lab's catalog over localhost, for p
 publish = false
 
 [dependencies]
+lab-clips = { path = "../lab-clips" }
 lab-catalog = { path = "../lab-catalog" }
 sc-discovery = { workspace = true }
 sc-render = { workspace = true }

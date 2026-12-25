@@ -26,6 +26,8 @@
 //! - `scr://localhost/motion?path=…&skeleton=…&over=…`: an animation on a skeleton,
 //!   optionally with another on top for the upper body; header (frames per second, frame count, bone count as `u32` LE), then
 //!   [`Motion::data`] as `f32` LE.
+//! - `scr://localhost/motion_chain?skeleton=…&steps=…&looped=true|false`: several,
+//!   each fading into the next; `steps` is a JSON list of [`MotionStep`]s.
 //! - `scr://localhost/hue_lut`: header (width, height, depth as `u32` LE),
 //!   then RGBA8.
 //! - `scr://localhost/surroundings?path=…&file=…`: a `SurroundingsRef`'s

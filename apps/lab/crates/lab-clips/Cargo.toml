@@ -1,0 +1,27 @@
+[package]
+name = "lab-clips"
+version = "0.1.0"
+edition = "2024"
+description = "Moving pictures for the lab's clip page: WebP, GIF, APNG, AVIF and JPEG XL, their encoders compiled in"
+publish = false
+
+# Everything is built from source into the app; nothing needs to be installed to run it.
+# WebM and MP4 are written by the page, and AVIF's pictures encoded there, with the encoders
+# WebView2 brings.
+[dependencies]
+base64 = "0.22"
+gif = "0.14"
+# AGPL: fine for the lab, which is never released, but not for the library.
+jxl-encoder = { version = "0.4", default-features = false, features = ["std", "parallel"] }
+libimgquant = "3"
+png = "0.18"
+rayon = "1"
+serde = { workspace = true }
+specta = { workspace = true, optional = true }
+thiserror = { workspace = true }
+webp-animation = "0.10"
+zenavif-serialize = "0.2"
+
+[features]
+default = []
+specta = ["dep:specta"]

@@ -1,7 +1,7 @@
 // A character's bones: where a pose, a motion and the turn of the head put them.
 import * as THREE from 'three';
 import { type Angles, Gaze, JOINTS, LookPoses, headShare } from './gaze';
-import { Library, type MotionData } from './library';
+import { Library, type MotionChain, type MotionData } from './library';
 import type { BoneInfo, ScenePart } from './types';
 
 const DEG = Math.PI / 180;
@@ -100,6 +100,12 @@ export class CharacterRig {
 	async motion(clip: string, over: string | null = null): Promise<MotionData | null> {
 		const chr = this.root.skeleton;
 		return this.posing && chr ? this.lib.motion(chr, clip, over) : null;
+	}
+
+	/** A chain of clips on this skeleton; `null` when nothing here can move. */
+	async chain(chain: MotionChain): Promise<MotionData | null> {
+		const chr = this.root.skeleton;
+		return this.posing && chr ? this.lib.chain(chr, chain) : null;
 	}
 
 	skinBones(skin: string): Promise<BoneInfo[]> {

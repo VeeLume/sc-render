@@ -5,37 +5,91 @@
 
 
 export const commands = {
-async settingsGet() : Promise<AppSettings> {
-    return await TAURI_INVOKE("settings_get");
-},
 /**
- * Whole-snapshot save — the frontend merges its patch and sends everything.
+ * The pictures kept of a set of cases.
  */
-async settingsSave(settings: AppSettings) : Promise<Result<null, string>> {
+async checksBefore(set: string) : Promise<Result<Picture[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("settings_save", { settings }) };
+    return { status: "ok", data: await TAURI_INVOKE("checks_before", { set }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Save a rendered cell as `<app data>/snapshots/<name>.png`; returns the path.
+ * Keep a picture for later runs to be compared with, in place of the last.
  */
-async saveSnapshot(name: string, png: number[]) : Promise<Result<string, string>> {
+async checksKeep(set: string, picture: Picture) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("save_snapshot", { name, png }) };
+    return { status: "ok", data: await TAURI_INVOKE("checks_keep", { set, picture }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Save a render log next to the snapshots as `<name>.txt`.
+ * Keep the frames of a clip, PNG files in base64 that show for `seconds`
+ * together, for `clip_encode`.
  */
-async saveLog(name: string, text: string) : Promise<Result<null, string>> {
+async clipFrames(png: string[], seconds: number) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("save_log", { name, text }) };
+    return { status: "ok", data: await TAURI_INVOKE("clip_frames", { png, seconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The kept frames as a file, in base64; `quality` from 0 (small) to 100.
+ */
+async clipEncode(format: Format, quality: number) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clip_encode", { format, quality }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The clip page's AV1 pictures as an AVIF file, in base64.
+ */
+async clipAvif(video: Video) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clip_avif", { video }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Save a finished clip, `data` in base64, under a name nothing has yet, and
+ * drop its frames; returns the path.
+ */
+async clipSave(name: string, extension: string, data: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clip_save", { name, extension, data }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Put a saved clip on the clipboard as a file, to paste into a chat.
+ */
+async clipCopy(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clip_copy", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Show a saved clip in its folder.
+ */
+async clipShow(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clip_show", { path }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -234,11 +288,6 @@ async shipExposure(guid: string, component: number, samples: number) : Promise<R
 
 /** user-defined types **/
 
-export type AppSettings = { 
-/**
- * Whether first-launch onboarding has been completed or skipped.
- */
-onboarding_completed: boolean }
 /**
  * The character body an item is shown for (armor and clothing pick their
  * variant by it); `sc_items_visuals::Body` with the app's IPC types.
@@ -285,6 +334,7 @@ direction: [number, number, number];
  * Hull surface to the component's centre, m.
  */
 depth: number; part: string | null }
+export type Format = "webp" | "gif" | "apng" | "jxl"
 /**
  * A ship's stock loadout, drawable, with its damage tooling. Positions are
  * in the ship frame (x right, y forward, z up, metres).
@@ -418,6 +468,11 @@ colors: ([string, [number, number, number]])[];
  * (hair, brows) follows the head's surface.
  */
 shapes: MeshShape[] }
+export type Picture = { name: string; 
+/**
+ * The file, in base64.
+ */
+png: string }
 /**
  * A room as a box, metres from where its panorama was captured.
  */
@@ -697,6 +752,22 @@ export type TryOn = { scene: SceneItem;
  * without a place.
  */
 left_out: string[] }
+/**
+ * The pictures of a clip, the first of each kind whole, in base64.
+ */
+export type Video = { 
+/**
+ * Width and height in pixels.
+ */
+size: number; 
+/**
+ * How long all of them show, each as long as the others.
+ */
+seconds: number; colour: string[]; 
+/**
+ * How see-through each of them is.
+ */
+cover: string[] }
 /**
  * A gun in the weapon list.
  */

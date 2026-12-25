@@ -35,7 +35,7 @@ use std::path::Path;
 
 pub use sc_extract;
 use sc_extract::{AssetSource, Material};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -173,21 +173,53 @@ impl Assets {
         if clip.to_ascii_lowercase().ends_with(".aim") {
             let poses = motion::read_look_poses(self.source.read_data(clip)?)?;
             let poses = poses.ok_or_else(|| Error::NoAnimation(clip.to_string()))?;
-            return Ok(motion::sample(&s, None, &poses, None));
+            let poses = motion::Layers::new(&s, None, poses, None);
+            return Ok(motion::sample(&s, &poses));
         }
-        let stance = scene::standing_clip(skeleton)
+        Ok(motion::sample(&s, &self.layers(&s, skeleton, clip, over)?))
+    }
+
+    /// Animations one after the other on a skeleton, each fading into the next;
+    /// with `looped` the last into the first, so that the whole goes round
+    /// without a jump. Each is laid over the others as in [`Self::motion`].
+    pub fn motion_chain(
+        &self,
+        skeleton: &str,
+        steps: &[MotionStep],
+        looped: bool,
+    ) -> Result<Motion> {
+        let s = sc_extract::Skeleton::read(&self.source, skeleton)?;
+        if steps.is_empty() {
+            return Err(Error::NoAnimation("a chain of none".to_string()));
+        }
+        let layers = steps
+            .iter()
+            .map(|step| self.layers(&s, skeleton, &step.clip, step.over.as_deref()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(motion::chain(&s, steps, &layers, looped))
+    }
+
+    /// What plays together for a clip, on the skeleton read from `path`.
+    fn layers(
+        &self,
+        skeleton: &sc_extract::Skeleton,
+        path: &str,
+        clip: &str,
+        over: Option<&str>,
+    ) -> Result<motion::Layers> {
+        let stance = scene::standing_clip(path)
             .map(|p| self.clip(p))
             .transpose()?;
         let mut base = self.clip(clip)?;
         let mut top = over.map(|p| self.clip(p)).transpose()?;
         if let Some(top) = &mut top {
-            motion::keep_upper_body(top, &s);
-        } else if motion::is_partial(&base, &s)
-            && let Some(idle) = scene::idle_clip(skeleton)
+            motion::keep_upper_body(top, skeleton);
+        } else if motion::is_partial(&base, skeleton)
+            && let Some(idle) = scene::idle_clip(path)
         {
             top = Some(std::mem::replace(&mut base, self.clip(idle)?));
         }
-        Ok(motion::sample(&s, stance.as_ref(), &base, top.as_ref()))
+        Ok(motion::Layers::new(skeleton, stance, base, top))
     }
 
     /// A `.mtl` file (authored path, extension optional).
@@ -228,6 +260,23 @@ pub struct BoneInfo {
     pub position: [f32; 3],
     /// Quaternion `(x, y, z, w)`.
     pub rotation: [f32; 4],
+}
+
+/// One animation of a chain ([`Assets::motion_chain`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MotionStep {
+    /// A `.caf`, as for [`Assets::motion`].
+    pub clip: String,
+    /// One laid on top for the upper body.
+    pub over: Option<String>,
+    /// Seconds into the clip where it begins.
+    pub start: f32,
+    /// Seconds it plays, going into the next one included; past the clip's end
+    /// it starts over.
+    pub length: f32,
+    /// Seconds it takes to go over into the next one, at most half of either.
+    pub blend: f32,
 }
 
 /// An animation played on a skeleton: every bone at every frame.

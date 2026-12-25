@@ -13,36 +13,24 @@ importers:
       '@tauri-apps/api':
         specifier: ^2
         version: 2.12.3
-      '@tauri-apps/plugin-opener':
-        specifier: ^2
-        version: 2.7.1
-      '@tauri-apps/plugin-process':
-        specifier: ^2
-        version: 2.4.0
-      '@tauri-apps/plugin-updater':
-        specifier: ^2
-        version: 2.13.3
       '@veelume/sc-render':
         specifier: workspace:*
         version: link:../../packages/sc-render
       '@veelume/ui':
-        specifier: github:VeeLume/veelume-ui#v0.1.9&path:packages/ui
-        version: https://codeload.github.com/VeeLume/veelume-ui/tar.gz/2e81b1b176457157e952f0c318e9ba52a702fa2c#path:packages/ui(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.57.2)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(typescript@5.9.3)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(tailwindcss@4.3.3)
+        specifier: github:VeeLume/veelume-ui#v0.1.13&path:packages/ui
+        version: https://codeload.github.com/VeeLume/veelume-ui/tar.gz/199cb8db35fed72e9210cc17732e0207c46a7046#path:packages/ui(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.57.2)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(typescript@5.9.3)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(tailwindcss@4.3.3)
       bits-ui:
         specifier: 2.18.1
         version: 2.18.1(@internationalized/date@3.12.4)(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.57.2)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(typescript@5.9.3)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)
-      clsx:
-        specifier: ^2.1.1
-        version: 2.1.1
       lucide-svelte:
         specifier: ^1.0.1
         version: 1.0.1(svelte@5.57.2)
+      mediabunny:
+        specifier: ^1.66.8
+        version: 1.66.8
       shadcn-svelte:
         specifier: ^1.2.5
         version: 1.7.0(svelte@5.57.2)
-      tailwind-merge:
-        specifier: ^3.5.0
-        version: 3.7.0
       tailwind-variants:
         specifier: ^3.2.2
         version: 3.3.1(tailwind-merge@3.7.0)(tailwindcss@4.3.3)
@@ -669,20 +657,17 @@ packages:
     engines: {node: '>= 10'}
     hasBin: true
 
-  '@tauri-apps/plugin-opener@2.7.1':
-    resolution: {integrity: sha512-XkXdt30rontti9TII/gBBxFRXWfj8DiprFW7RgBFRBj1OhdfjBNVcFqSEWkkZ4hXafHnuEnB7F1sFsmu6uyywQ==}
-
-  '@tauri-apps/plugin-process@2.4.0':
-    resolution: {integrity: sha512-GddrmsSLAYrLa/yTXlXK/YRDzUgYeeOnUXTbiyvJWkmI424RmDPD3FVLeqcon7rv6O6ZfhBilcrHWnSo7o6hIQ==}
-
-  '@tauri-apps/plugin-updater@2.13.3':
-    resolution: {integrity: sha512-CtbA8CZ79WJry2HbRiFGx6WZN7uspho6A4jM+TxmuqwWL2EEfJEMw6BIYgRncIZyqp4vEXw3U/97ZjQ33dKUgg==}
-
   '@tweenjs/tween.js@23.1.3':
     resolution: {integrity: sha512-vJmvvwFxYuGnF2axRtPYocag6Clbb5YS7kLL+SO/TeVFzHqDIWrNKYtcsPMibjDx9O+bu+psAy9NKfWklassUA==}
 
   '@types/cookie@0.6.0':
     resolution: {integrity: sha512-4Kh9a6B2bQciAhf7FSuMRRkUWecJgJu9nPnx3yzpsfXX/c50REIqpHY4C82bXP90qrLtXtkDxTZosYO3UpOwlA==}
+
+  '@types/dom-mediacapture-transform@0.1.12':
+    resolution: {integrity: sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw==}
+
+  '@types/dom-webcodecs@0.1.13':
+    resolution: {integrity: sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==}
 
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
@@ -699,9 +684,9 @@ packages:
   '@types/webxr@0.5.24':
     resolution: {integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==}
 
-  '@veelume/ui@https://codeload.github.com/VeeLume/veelume-ui/tar.gz/2e81b1b176457157e952f0c318e9ba52a702fa2c#path:packages/ui':
-    resolution: {gitHosted: true, integrity: sha512-PDmVGNBfURgYabRZjFrYJNEOYQx2ZNw5cvYl2QweKz9UMnTKbybTLraB+xUtSx7Ukg11jaUq8WqCO3lVKe1JSQ==, path: packages/ui, tarball: https://codeload.github.com/VeeLume/veelume-ui/tar.gz/2e81b1b176457157e952f0c318e9ba52a702fa2c}
-    version: 0.1.9
+  '@veelume/ui@https://codeload.github.com/VeeLume/veelume-ui/tar.gz/199cb8db35fed72e9210cc17732e0207c46a7046#path:packages/ui':
+    resolution: {gitHosted: true, path: packages/ui, tarball: https://codeload.github.com/VeeLume/veelume-ui/tar.gz/199cb8db35fed72e9210cc17732e0207c46a7046}
+    version: 0.1.13
     peerDependencies:
       svelte: ^5
       tailwindcss: ^4
@@ -905,6 +890,9 @@ packages:
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
+
+  mediabunny@1.66.8:
+    resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
 
   meshoptimizer@1.1.1:
     resolution: {integrity: sha512-oRFNWJRDA/WTrVj7NWvqa5HqE1t9MYDj2VaWirQCzCCrAd2GHrqR/sQezCxiWATPNlKTcRaPRHPJwIRoPBAp5g==}
@@ -1468,21 +1456,15 @@ snapshots:
       '@tauri-apps/cli-win32-ia32-msvc': 2.12.2
       '@tauri-apps/cli-win32-x64-msvc': 2.12.2
 
-  '@tauri-apps/plugin-opener@2.7.1':
-    dependencies:
-      '@tauri-apps/api': 2.12.3
-
-  '@tauri-apps/plugin-process@2.4.0':
-    dependencies:
-      '@tauri-apps/api': 2.12.3
-
-  '@tauri-apps/plugin-updater@2.13.3':
-    dependencies:
-      '@tauri-apps/api': 2.12.3
-
   '@tweenjs/tween.js@23.1.3': {}
 
   '@types/cookie@0.6.0': {}
+
+  '@types/dom-mediacapture-transform@0.1.12':
+    dependencies:
+      '@types/dom-webcodecs': 0.1.13
+
+  '@types/dom-webcodecs@0.1.13': {}
 
   '@types/estree@1.0.9': {}
 
@@ -1503,7 +1485,7 @@ snapshots:
 
   '@types/webxr@0.5.24': {}
 
-  '@veelume/ui@https://codeload.github.com/VeeLume/veelume-ui/tar.gz/2e81b1b176457157e952f0c318e9ba52a702fa2c#path:packages/ui(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.57.2)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(typescript@5.9.3)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(tailwindcss@4.3.3)':
+  '@veelume/ui@https://codeload.github.com/VeeLume/veelume-ui/tar.gz/199cb8db35fed72e9210cc17732e0207c46a7046#path:packages/ui(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.57.2)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(typescript@5.9.3)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)))(svelte@5.57.2)(tailwindcss@4.3.3)':
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@internationalized/date': 3.12.3
@@ -1688,6 +1670,11 @@ snapshots:
   magic-string@0.30.21:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  mediabunny@1.66.8:
+    dependencies:
+      '@types/dom-mediacapture-transform': 0.1.12
+      '@types/dom-webcodecs': 0.1.13
 
   meshoptimizer@1.1.1: {}
 

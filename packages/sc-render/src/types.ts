@@ -265,6 +265,32 @@ joints_offset: number | null;
  */
 weights_offset: number | null; indices_offset: number; byte_length: number; nodes: NodeInfo[]; submeshes: SubmeshInfo[] }
 
+/**
+ * One animation of a chain ([`Assets::motion_chain`]).
+ */
+export type MotionStep = { 
+/**
+ * A `.caf`, as for [`Assets::motion`].
+ */
+clip: string; 
+/**
+ * One laid on top for the upper body.
+ */
+over: string | null; 
+/**
+ * Seconds into the clip where it begins.
+ */
+start: number; 
+/**
+ * Seconds it plays, going into the next one included; past the clip's end
+ * it starts over.
+ */
+length: number; 
+/**
+ * Seconds it takes to go over into the next one, at most half of either.
+ */
+blend: number }
+
 export type NodeInfo = { name: string; parent: number | null; 
 /**
  * 3 × 4 row-major, relative to the parent.

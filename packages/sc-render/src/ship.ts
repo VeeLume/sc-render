@@ -42,6 +42,8 @@ export interface ShipViewOptions {
 	detail?: HoloDetail;
 }
 
+/** Width / height from which on a ship seen from the front right has room at its sides. */
+const FULL_WIDTH = 1.2;
 const AXES = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
 
 /**
@@ -419,11 +421,12 @@ export class ShipView {
 		this.render();
 	}
 
-	/** Look at the whole ship from the front right, above. */
+	/** Look at the whole ship from the front right, above; from further off in a narrow view. */
 	frame() {
 		const r = this.radius;
+		const back = r * Math.max(1, FULL_WIDTH / this.camera.aspect);
 		this.controls.target.copy(this.centre);
-		this.camera.position.copy(this.centre).add(new THREE.Vector3(r * 1.3, r * 1.5, r * 0.9));
+		this.camera.position.copy(this.centre).add(new THREE.Vector3(1.3, 1.5, 0.9).multiplyScalar(back));
 		this.camera.near = Math.max(0.01, r / 500);
 		this.camera.far = r * 50;
 		this.camera.updateProjectionMatrix();

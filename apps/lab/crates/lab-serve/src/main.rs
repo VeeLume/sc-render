@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use lab_catalog::{Body, Catalog, ChildSpec};
+use lab_clips::{Desk, Format};
 use sc_render::{Assets, HoloRequest, ScenePart, wire};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ struct App {
     /// Models waiting to be fetched, by id.
     buffers: Mutex<HashMap<u64, Vec<u8>>>,
     ids: AtomicU64,
+    desk: Desk,
     /// `/<token>/`, which every path starts with.
     prefix: String,
     host: String,
@@ -84,7 +86,7 @@ impl App {
         }
     }
 
-    /// What the install alone answers; `None` for the catalog's commands.
+    /// What needs no catalog to answer; `None` for the catalog's commands.
     fn ask_install(&self, name: &str, args: &Value) -> Answer<Option<Value>> {
         let assets = &self.assets;
         let path = || arg::<String>(args, "path");
@@ -112,7 +114,16 @@ impl App {
             }
             "location" => json_of(lab_catalog::location(assets, &arg::<String>(args, "id")?))?,
             "list_motions" => json!(lab_catalog::motions(assets, body(args)?)),
-            "character_files" => json_of(lab_catalog::character_files())?,
+            "list_character_files" => json_of(lab_catalog::character_files())?,
+            "clip_frames" => {
+                let png: Vec<String> = arg(args, "png")?;
+                json_of(self.desk.put(&png, arg(args, "seconds")?))?
+            }
+            "clip_encode" => {
+                let format: Format = arg(args, "format")?;
+                json_of(self.desk.encode(format, arg(args, "quality")?))?
+            }
+            "clip_avif" => json_of(lab_clips::avif(&arg::<lab_clips::Video>(args, "video")?))?,
             _ => return Ok(None),
         }))
     }
@@ -121,7 +132,7 @@ impl App {
     fn ask_catalog(&self, name: &str, args: &Value) -> Answer<Value> {
         // The file it is read from besides the install.
         let from = match name {
-            "inventory" | "character" => Some(dump_path()?),
+            "load_inventory" | "load_character" => Some(dump_path()?),
             "character_look" => Some(PathBuf::from(arg::<String>(args, "path")?)),
             _ => None,
         };
@@ -168,8 +179,8 @@ impl App {
             }
             "list_ships" => Ok(json!(self.catalog()?.ships())),
             "ship_view" => json_of(self.catalog()?.ship(assets, &guid()?)),
-            "inventory" => json_of(self.catalog()?.inventory(&dump()?)),
-            "character" => json_of(self.catalog()?.character(&dump()?)),
+            "load_inventory" => json_of(self.catalog()?.inventory(&dump()?)),
+            "load_character" => json_of(self.catalog()?.character(&dump()?)),
             "character_look" => {
                 let path: String = arg(args, "path")?;
                 json_of(self.catalog()?.character_look(assets, path))
@@ -271,6 +282,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         catalog: OnceLock::new(),
         buffers: Mutex::default(),
         ids: AtomicU64::default(),
+        desk: Desk::default(),
         prefix: format!("/{token}/"),
         host: format!("127.0.0.1:{port}"),
         pages: pages.clone(),

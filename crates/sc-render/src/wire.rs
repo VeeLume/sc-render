@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Assets, TextureKind};
+use crate::{Assets, Motion, MotionStep, TextureKind};
 
 /// The largest side of a texture asked for without `max`.
 const MAX_TEXTURE: u32 = 1024;
@@ -20,7 +20,8 @@ pub fn query(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// The bytes of a route: `hue_lut`, `surroundings`, `motion` or `texture`.
+/// The bytes of a route: `hue_lut`, `surroundings`, `motion`,
+/// `motion_chain` or `texture`.
 pub fn answer(
     assets: &Assets,
     route: &str,
@@ -47,8 +48,15 @@ pub fn answer(
             let m = assets
                 .motion(get("skeleton")?, get("path")?, over)
                 .map_err(text)?;
-            let data: Vec<u8> = m.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-            packed(&[m.fps, m.frames, m.bones], [data.as_slice()])
+            packed_motion(&m)
+        }
+        "motion_chain" => {
+            let steps: Vec<MotionStep> =
+                serde_json::from_str(get("steps")?).map_err(|e| format!("steps: {e}"))?;
+            let m = assets
+                .motion_chain(get("skeleton")?, &steps, get("looped")? == "true")
+                .map_err(text)?;
+            packed_motion(&m)
         }
         "texture" => {
             let kind = match get("kind") {
@@ -70,6 +78,11 @@ pub fn answer(
         }
         other => return Err(format!("unknown route {other}")),
     })
+}
+
+fn packed_motion(m: &Motion) -> Vec<u8> {
+    let data: Vec<u8> = m.data.iter().flat_map(|v| v.to_le_bytes()).collect();
+    packed(&[m.fps, m.frames, m.bones], [data.as_slice()])
 }
 
 fn packed<'a>(numbers: &[u32], parts: impl IntoIterator<Item = &'a [u8]> + Clone) -> Vec<u8> {

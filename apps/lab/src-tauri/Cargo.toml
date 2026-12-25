@@ -40,19 +40,21 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 # Typed IPC: every #[specta::specta] command is exported to src/lib/bindings.ts
 # on debug builds. Pinned (workspace): the rc versions of these three must agree.
 specta = { workspace = true }
 specta-typescript = { workspace = true }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
+base64 = "0.22"
+lab-clips = { path = "../crates/lab-clips", features = ["specta"] }
 lab-catalog = { path = "../crates/lab-catalog", features = ["specta"] }
 sc-render = { workspace = true, features = ["specta"] }
 tauri-plugin-sc-render = { workspace = true }
 
-# Desktop-only: the signed auto-updater and the relaunch that follows it.
-# Mobile has no Tauri updater (Android ships its own APK flow).
+# Opens the window where and as large as it was left.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
+tauri-plugin-window-state = "2"
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"

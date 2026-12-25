@@ -7,6 +7,7 @@
 		max,
 		step,
 		digits = 2,
+		disabled = false,
 		oninput,
 		onchange
 	}: {
@@ -17,6 +18,7 @@
 		step: number;
 		/** Decimals of the shown value. */
 		digits?: number;
+		disabled?: boolean;
 		/** Every move. */
 		oninput?: () => void;
 		/** Once the value settles (release, key press). */
@@ -29,5 +31,5 @@
 		<span>{label}</span>
 		<span class="text-muted-foreground tabular-nums">{value.toFixed(digits)}</span>
 	</span>
-	<input type="range" class="w-full accent-primary" {min} {max} {step} bind:value {oninput} {onchange} />
+	<input type="range" class="w-full accent-primary" {min} {max} {step} {disabled} bind:value {oninput} {onchange} />
 </label>

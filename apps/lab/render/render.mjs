@@ -6,7 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { Browser } from './browser.mjs';
 
-const USAGE = `render.mjs shot '<case>' <out.png>        one picture; the case as JSON, see "Case" in page/main.ts
+const USAGE = `render.mjs shot '<case>' <out.png>        one picture; the case as JSON, see "Case" in src/lib/checks/draw.ts
+render.mjs clip '<case>' <out.webp>      a figure's animations as a file; the case has a "clip"
 render.mjs run <cases> [<folder>]        every case of cases/<cases>.json or of a file
 render.mjs check [<folder>]              made-up spheres, one per kind of material: no game needed
 render.mjs script <file.mjs> [...]       its default export gets { run, send, logs, args }; run(fn, ...) runs in the page
@@ -60,7 +61,7 @@ async function bundle(commit) {
 		target: 'es2022',
 		sourcemap: 'inline',
 		logLevel: 'error',
-		nodePaths: [join(PACKAGE, 'node_modules')],
+		nodePaths: [join(PACKAGE, 'node_modules'), join(HERE, '../node_modules')],
 		plugins: [{ name: 'package', setup: (b) => b.onResolve({ filter: /^@veelume\/sc-render$/ }, () => ({ path: join(source, 'index.ts') })) }]
 	});
 	writeFileSync(join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><style>body { margin: 0 }</style><body><script src="main.js"></script>');
@@ -111,10 +112,6 @@ async function serve() {
 	return { base: `http://127.0.0.1:${port}/${token}/page`, close: () => child.stdin.end() };
 }
 
-const plain = (s) => s.replace(/[^A-Za-z0-9_-]+/g, '_');
-/** Two digits first, so a folder sorts as its case file does. */
-const nameOf = (k, i) => `${String(i + 1).padStart(2, '0')}-${plain(k.name ?? k.item ?? k.inventory ?? k.sphere ?? (k.ship ? `${k.ship}-${k.mode ?? 'holo'}` : `${k.figure}-${k.stage ?? 'cell'}`))}`;
-
 /** Draw every case; one that breaks does not take the others with it. */
 async function draw(page, cases) {
 	const shots = [];
@@ -137,7 +134,7 @@ const bytes = (png) => Buffer.from(png, 'base64');
 
 async function runCases(browser, page, address, cases, folder) {
 	mkdirSync(folder, { recursive: true });
-	const names = cases.map(nameOf);
+	const names = await page.run((cases) => cases.map(lab.nameOf), cases);
 	const pictures = against && existsSync(against) && names.map((n) => join(against, `${n}.png`));
 	const older = against && !pictures && browser.open(await address(against));
 	const [shots, before] = await Promise.all([
@@ -176,7 +173,7 @@ async function runCases(browser, page, address, cases, folder) {
 }
 
 async function main() {
-	const known = { shot: 2, run: 1, check: 0, script: 1 };
+	const known = { shot: 2, clip: 2, run: 1, check: 0, script: 1 };
 	if (!(verb in known) || rest.length < known[verb]) {
 		console.log(USAGE);
 		process.exitCode = 2;
@@ -206,6 +203,13 @@ async function main() {
 				writeFileSync(rest[1], bytes(shot.png));
 			}
 			if (!shot.png || shot.errors.length) process.exitCode = 1;
+		} else if (verb === 'clip') {
+			const { file, log, ...made } = await page.run((k) => lab.clip(k), JSON.parse(rest[0]));
+			mkdirSync(dirname(resolve(rest[1])), { recursive: true });
+			writeFileSync(rest[1], bytes(file));
+			console.log(JSON.stringify(made));
+			for (const l of log) console.log(`  ${l}`);
+			if (!made.fits) process.exitCode = 1;
 		} else if (madeUp) {
 			const cases = (await page.run(() => lab.spheres)).map((sphere) => ({ sphere, size: [400, 400] }));
 			await runCases(browser, page, address, cases, resolve(rest[0] ?? join(WORK, 'check')));

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { Plus } from 'lucide-svelte';
+	import { Select } from '@veelume/ui';
 
 	/**
 	 * Every animation of a body, to find by folder or by any words of its
@@ -8,12 +10,15 @@
 	let {
 		clips,
 		playing,
-		onplay
+		onplay,
+		onadd
 	}: {
 		/** `.caf` paths; those packed in a `.dba` have it and a `#` in front. */
 		clips: string[];
 		playing: string | null;
 		onplay: (clip: string) => void;
+		/** Offers to add each one somewhere, too: with its button, or Enter from the search. */
+		onadd?: (clip: string) => void;
 	} = $props();
 
 	/** Rows drawn at once; there are thousands. */
@@ -57,6 +62,7 @@
 	});
 
 	async function step(e: KeyboardEvent) {
+		if (e.key === 'Enter' && onadd && playing && e.target instanceof HTMLInputElement) return onadd(playing);
 		const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
 		if (!by) return;
 		e.preventDefault();
@@ -79,32 +85,37 @@
 		bind:value={search}
 		onkeydown={step}
 	/>
-	<select
-		class="h-8 w-full rounded-md border bg-background px-2 text-sm"
-		aria-label="Folder"
-		bind:value={folder}
-	>
-		<option value="">All folders</option>
-		{#each folders as [f, n] (f)}
-			<option value={f}>{f} ({n})</option>
-		{/each}
-	</select>
+	<Select
+		label="Folder"
+		options={[{ value: '', label: 'All folders' }, ...folders.map(([f, n]) => ({ value: f, label: f, detail: n.toLocaleString('en') }))]}
+		value={folder}
+		onchange={(v) => (folder = v)}
+	/>
 	<p class="text-xs text-muted-foreground tabular-nums">{found.length.toLocaleString('en')} {found.length === 1 ? 'animation' : 'animations'}</p>
 </div>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <ul bind:this={list} class="min-h-0 flex-1 overflow-y-auto" onkeydown={step}>
 	{#each found.slice(0, shown) as clip (clip)}
-		<li class="border-b last:border-b-0">
+		<li class="flex border-b last:border-b-0 {clip === playing ? 'bg-primary/15' : 'hover:bg-accent'}">
 			<button
 				type="button"
 				data-clip
-				class="block w-full px-3 py-2 text-left {clip === playing ? 'bg-primary/15' : 'hover:bg-accent'}"
+				class="block min-w-0 flex-1 px-3 py-2 text-left"
 				aria-pressed={clip === playing}
 				onclick={() => onplay(clip)}
 			>
 				<span class="block break-words">{nameOf(clip)}</span>
 				<span class="block text-xs break-words text-muted-foreground">{folderOf(clip)}</span>
 			</button>
+			{#if onadd}
+				<button
+					type="button"
+					class="px-3 text-muted-foreground hover:text-foreground"
+					aria-label="Add {nameOf(clip)}"
+					title="Add"
+					onclick={() => onadd(clip)}><Plus class="size-4" /></button
+				>
+			{/if}
 		</li>
 	{:else}
 		<li class="p-6 text-center text-muted-foreground">No animation has all of these words.</li>

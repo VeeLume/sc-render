@@ -1,0 +1,273 @@
+// Draws a case of `render/cases` and holds it still: for the lab's Checks page
+// and for `render/render.mjs`, which has no window.
+import * as sc from '@veelume/sc-render';
+import type { ChildSpec, HangarShip, InventoryNode, ItemSummary, ShipSummary, TryOn } from '../bindings';
+import { attached, everything } from '../inventory';
+import { INVENTORY_LIGHT } from '../light';
+import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
+import { FORMATS, TARGETS, type ClipFormat } from '../clips/targets';
+import { base64 } from './pictures';
+import { sphere } from './spheres';
+
+/** What to draw: an item, a figure or a ship, and how. */
+export interface Case {
+	/** The picture's name; by default after what is drawn. */
+	name?: string;
+
+	/** An item by record name, GUID or label. */
+	item?: string;
+	/** An item of the player's inventory dump with what is attached to it, by record name or label. */
+	inventory?: string;
+	/** A shop mannequin or the player's character. */
+	figure?: 'mannequin' | 'character';
+	/** What it puts on, as `item`. */
+	worn?: string[];
+	/** A ship by record name or label. */
+	ship?: string;
+	/** One of the made-up spheres. */
+	sphere?: string;
+
+	/** Of the canvas: 800 x 800, a ship 1280 x 720. */
+	size?: [number, number];
+
+	// Items and figures.
+	body?: 'Female' | 'Male';
+	/** The picture as in an inventory slot (`Cell.capture`), this many pixels high. */
+	capture?: number;
+	/** The name of one of `STAGES`, or part of it. */
+	stage?: string;
+	/** A motion's id or a clip, one on top for the upper body, and the moment in seconds. */
+	motion?: string;
+	over?: string;
+	time?: number;
+	/** `false`: a character looks ahead, not at the viewer. */
+	look?: boolean;
+	/** `Cell.setView`. */
+	turn?: number;
+	zoom?: number;
+	pan?: [number, number];
+	/** Through a camera of the stage's own (`Cell.through`). */
+	camera?: sc.StageCamera;
+
+	// Ships.
+	mode?: sc.ShipMode;
+	location?: string;
+	detail?: sc.HoloDetail;
+	/** Where the camera stands from the ship's centre, in its radii. */
+	from?: [number, number, number];
+
+	/** Draw this many frames more and time them. */
+	frames?: number;
+
+	/** For `clip`: a figure's animations one after the other, as a file. */
+	clip?: {
+		/** Paths of `.caf`s or a motion's id; what is left out of a step: all of it, from its start, blended for 0.3 s. */
+		steps: (Partial<sc.MotionStep> & { clip: string })[];
+		/** The last goes over into the first (true). */
+		looped?: boolean;
+		/** One of `TARGETS` by its id ("any"), and what to choose from it; `pixels` is the width and height. */
+		target?: string;
+		format?: ClipFormat;
+		pixels?: number;
+		/** A colour behind the figure. */
+		background?: string;
+		outline?: boolean;
+	};
+}
+
+/** Where the pictures are drawn: the lab, or a page of `lab-serve`. */
+export interface Host {
+	/** One of the lab's commands, by its name there. */
+	command<T>(name: string, args?: Record<string, unknown>): Promise<T>;
+	source: sc.RenderSource;
+	/** Puts a new canvas on the page: a disposed view's has lost its context. */
+	canvas(): HTMLCanvasElement;
+}
+
+/** What a case needs and this machine does not have. */
+class Missing extends Error {}
+
+/** The picture's file name, without its extension: two digits first, so a folder sorts as its case file does. */
+export function nameOf(k: Case, i: number): string {
+	const what = k.name ?? k.item ?? k.inventory ?? k.sphere ?? (k.ship ? `${k.ship}-${k.mode ?? 'holo'}` : `${k.figure}-${k.stage ?? 'cell'}`);
+	return `${String(i + 1).padStart(2, '0')}-${what.replace(/[^A-Za-z0-9_-]+/g, '_')}`;
+}
+
+/** The one that is called exactly so, else the first whose label has the words. */
+function named<T extends { label: string; record: string | null }>(all: T[], name: string): T | undefined {
+	const wanted = name.toLowerCase();
+	return (
+		all.find((x) => x.record?.toLowerCase() === wanted) ??
+		all.find((x) => x.label.toLowerCase() === wanted) ??
+		all.find((x) => x.label.toLowerCase().includes(wanted) || x.record?.toLowerCase().includes(wanted))
+	);
+}
+
+/** Milliseconds a frame takes until its pixels can be read. */
+function time(view: sc.Cell | sc.ShipView, frames: number) {
+	const gl = view.renderer.getContext();
+	const pixel = new Uint8Array(4);
+	const each = Array.from({ length: frames }, () => {
+		const start = performance.now();
+		view.render();
+		gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+		return performance.now() - start;
+	}).sort((a, b) => a - b);
+	return { median: +each[frames >> 1].toFixed(2), worst: +each[frames - 1].toFixed(2) };
+}
+
+/** Draws case after case, items and figures all in one cell. */
+export class Artist {
+	cell: sc.Cell | null = null;
+	ship: sc.ShipView | null = null;
+	private readonly inventory: () => Promise<InventoryNode[]>;
+	private readonly player: () => Promise<InventoryNode>;
+
+	constructor(private readonly host: Host) {
+		this.inventory = this.once('load_inventory');
+		this.player = this.once('load_character');
+	}
+
+	/** Ask a file of the player's only once, and say so when there is none. */
+	private once<T>(name: string): () => Promise<T> {
+		let answer: Promise<T> | undefined;
+		const ask = async () => {
+			// As an error from `lab-serve`, as its text from the app.
+			const v = await this.host.command<T | null>(name).catch((e: unknown) => {
+				throw /no inventory dump|inventory\.json/.test(String(e)) ? new Missing('no inventory dump') : e;
+			});
+			if (!v) throw new Missing(`nothing from ${name}`);
+			return v;
+		};
+		return () => (answer ??= ask());
+	}
+
+	dispose() {
+		this.cell?.dispose();
+		this.ship?.dispose();
+		this.cell = this.ship = null;
+	}
+
+	private async guidOf(item: string): Promise<string> {
+		if (/^[0-9a-f-]{36}$/i.test(item)) return item;
+		const hit = named(await this.host.command<ItemSummary[]>('search_items', { query: item }), item);
+		if (!hit) throw new Error(`no item: ${item}`);
+		return hit.guid;
+	}
+
+	private async sceneOf(k: Case, shape: number, log: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks }> {
+		const body = k.body ?? 'Female';
+		if (k.sphere) return { scene: sphere(k.sphere) };
+		if (k.item) return { scene: await this.host.command('item_scene', { guid: await this.guidOf(k.item), body }) };
+		if (k.inventory) {
+			const node = named(everything(await this.inventory()).filter((n) => n.guid), k.inventory);
+			if (!node) throw new Missing(`not in the inventory: ${k.inventory}`);
+			return { scene: await this.host.command('item_scene', { guid: node.guid, children: attached(node), body }) };
+		}
+		if (!k.figure) throw new Error('a case names an item, inventory, figure, ship or sphere');
+		let character: ChildSpec | null = null;
+		let looks: sc.Looks | undefined;
+		if (k.figure === 'character') {
+			const node = await this.player();
+			character = { port: '', guid: node.guid!, children: attached(node) };
+			const [file] = await this.host.command<{ path: string }[]>('list_character_files');
+			if (file) {
+				const { parts, notes } = await this.host.command<{ parts: sc.PartLook[]; notes: string[] }>('character_look', { path: file.path });
+				log.push(...notes);
+				looks = new Map(parts.map((p) => [p.item, p]));
+			}
+		}
+		const worn = await Promise.all((k.worn ?? []).map((w) => this.guidOf(w)));
+		const { scene } = await this.host.command<TryOn>('try_on', { body, character, worn });
+		// As wide as the canvas allows, within what suits a figure.
+		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks };
+	}
+
+	private async showCell(k: Case, log: string[]) {
+		this.ship?.dispose();
+		this.ship = null;
+		const [width, height] = k.size ?? [800, 800];
+		const stage = k.stage ? sc.STAGES.find((s) => s.name.toLowerCase().includes(k.stage!.toLowerCase())) : null;
+		if (stage === undefined) throw new Error(`no stage: ${k.stage}`);
+		const { scene, looks } = await this.sceneOf(k, width / height, log);
+		const view = (this.cell ??= new sc.Cell(this.host.canvas(), this.host.source));
+		view.lookAtViewer(k.look ?? true);
+		view.hold(k.time ?? 0);
+		// Before `show`: a stage's exposure is measured there, once.
+		view.resize(width, height, 1);
+		view.through(k.camera ?? null);
+		log.push(...(await view.setStage(stage)));
+		await view.play(k.motion ?? null, k.over ?? null);
+		log.push(...(await view.show(scene, INVENTORY_LIGHT, false, looks)));
+		view.setView({ turn: k.turn, zoom: k.zoom, pan: k.pan });
+		return { view, picture: k.capture ? view.capture(k.capture) : view.canvas };
+	}
+
+	private async showShip(k: Case, log: string[]) {
+		this.dispose();
+		const [width, height] = k.size ?? [1280, 720];
+		const hit = named(await this.host.command<ShipSummary[]>('list_ships'), k.ship!);
+		if (!hit) throw new Error(`no ship: ${k.ship}`);
+		const { scene } = await this.host.command<HangarShip>('ship_view', { guid: hit.guid });
+		const c = this.host.canvas();
+		// The holo picks its detail by the size it is seen at.
+		Object.assign(c.style, { width: `${width}px`, height: `${height}px` });
+		const view = (this.ship = new sc.ShipView(c, this.host.source, { mode: k.mode ?? 'holo', detail: k.detail ?? 'auto' }));
+		view.resize(width, height, 1);
+		if (k.location) await view.setLocation(await this.host.command<sc.Location>('location', { id: k.location }));
+		log.push(...(await view.show(scene)));
+		if (k.from) view.lookFrom(k.from);
+		await view.settled();
+		view.render();
+		return { view, picture: c };
+	}
+
+	/** The case's picture; `skipped` says what the machine lacks for it. */
+	async shot(k: Case) {
+		const start = performance.now();
+		const log: string[] = [];
+		try {
+			const { view, picture } = await (k.ship ? this.showShip(k, log) : this.showCell(k, log));
+			const png = base64(picture);
+			return {
+				png,
+				size: [picture.width, picture.height],
+				ms: Math.round(performance.now() - start),
+				stats: view.stats(),
+				frame: k.frames ? time(view, k.frames) : undefined,
+				errors: log.filter((l) => /shader error|not drawn|^face:/.test(l)),
+				log
+			};
+		} catch (e) {
+			if (e instanceof Missing) return { skipped: e.message, errors: [] };
+			throw e;
+		}
+	}
+
+	/** The case's `clip` as a file in base64, and what it came to. */
+	async clip(k: Case, encoder: ClipEncoder) {
+		if (!k.clip) throw new Error('the case has no "clip"');
+		const target = TARGETS.find((t) => t.id === (k.clip!.target ?? 'any'));
+		if (!target) throw new Error(`no target: ${k.clip.target}, but ${TARGETS.map((t) => t.id).join(', ')}`);
+		const start = performance.now();
+		const log: string[] = [];
+		const { view } = await this.showCell({ figure: 'character', ...k }, log);
+		const steps = await Promise.all(
+			k.clip.steps.map(async (s) => ({ over: null, start: 0, blend: 0.3, length: (await view.durationOf(s.clip, s.over)) || 2, ...s }))
+		);
+		await view.playChain({ steps, looped: k.clip.looped ?? true });
+		const { bytes, ...made } = await makeClip(
+			view,
+			{
+				format: k.clip.format ?? target.formats[0],
+				size: k.clip.pixels ?? target.sizes[0],
+				maxBytes: target.maxBytes,
+				maxFps: target.maxFps,
+				background: k.clip.background ?? null,
+				outline: k.clip.outline ?? false
+			},
+			encoder
+		);
+		return { ...made, extension: FORMATS[made.format].extension, kilobytes: Math.round(bytes.length / 1000), ms: Math.round(performance.now() - start), log, file: toBase64(bytes) };
+	}
+}

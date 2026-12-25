@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { type Looks, assemble, visibleBounds } from './assemble';
 import { GAME_TONE_MAPPING } from './game-light';
 import { Gaze } from './gaze';
-import { Library, type MotionData, type RenderSource } from './library';
+import { Library, type MotionChain, type MotionData, type RenderSource } from './library';
 import { lightBySurroundings } from './materials/patch';
 import { type OpenRenderer, openRenderer } from './renderer';
 import { CharacterRig } from './rig';
@@ -104,7 +104,7 @@ export class Cell {
 	private rig: CharacterRig | null = null;
 	private motions: SceneMotion[] = [];
 	/** What `play` asked for: a `SceneMotion.id` or a clip, and one on top; stays over the next `show`. */
-	private playing: string | null = null;
+	private playing: string | MotionChain | null = null;
 	private over: string | null = null;
 	private motion: MotionData | null = null;
 	/** Whether a character looks at the viewer, and how far it has got with that. */
@@ -245,7 +245,7 @@ export class Cell {
 		const model = await assemble(this.lib, fx.root, log, rig, looks);
 		const [wanted, wantedOver] = [this.playing, this.over];
 		const motion = await this.motionFor(rig, fx.motions).catch((e: unknown) => {
-			log.push(`motion ${this.playing}: ${e}`);
+			log.push(`motion ${typeof this.playing === 'string' ? this.playing : 'chain'}: ${e}`);
 			return null;
 		});
 
@@ -329,7 +329,7 @@ export class Cell {
 		this.setLights(fx, opts);
 		this.follow();
 		// Asked for something else while this one was loading.
-		if (wanted !== this.playing || wantedOver !== this.over) await this.play(this.playing, this.over);
+		if (wanted !== this.playing || wantedOver !== this.over) await this.start(this.playing, this.over);
 		log.push(...this.shaderErrors());
 		return log;
 	}
@@ -342,8 +342,38 @@ export class Cell {
 	 * drawn only while the canvas is on screen and its window shows
 	 * (`RenderSource.shown`). Rejects if it cannot be read.
 	 */
-	async play(id: string | null, over: string | null = null): Promise<void> {
-		if (id !== this.playing || over !== this.over) this.started = performance.now();
+	play(id: string | null, over: string | null = null): Promise<void> {
+		return this.start(id, over);
+	}
+
+	/**
+	 * Play animations one after the other, each fading into the next, over and
+	 * over. A step's clip may be the id of a motion, as in `play`. A changed
+	 * chain goes on from the moment the last one was at.
+	 */
+	playChain(chain: MotionChain): Promise<void> {
+		return this.start(chain, null);
+	}
+
+	/** Seconds until what plays starts over; 0 for a held pose. */
+	get duration(): number {
+		return this.motion ? (this.motion.frames - 1) / this.motion.fps : 0;
+	}
+
+	/** The moment of the motion shown now, in seconds. */
+	get time(): number {
+		return this.duration ? this.seconds() % this.duration : 0;
+	}
+
+	/** Seconds one of the shown item's motions, or any `.caf`, lasts; 0 for a held pose. */
+	async durationOf(id: string, over: string | null = null): Promise<number> {
+		const motion = this.rig && (await this.motionOf(this.rig, this.motions, id, over));
+		return motion ? (motion.frames - 1) / motion.fps : 0;
+	}
+
+	private async start(id: string | MotionChain | null, over: string | null): Promise<void> {
+		const goesOn = typeof id === 'object' && typeof this.playing === 'object' && id && this.playing;
+		if (!goesOn && (id !== this.playing || over !== this.over)) this.started = performance.now();
 		this.playing = id;
 		this.over = over;
 		const { rig, motions } = this;
@@ -396,9 +426,19 @@ export class Cell {
 
 	private async motionFor(rig: CharacterRig, motions: SceneMotion[]): Promise<MotionData | null> {
 		const id = this.playing;
+		if (id === null) return null;
+		if (typeof id === 'string') return this.motionOf(rig, motions, id, this.over);
+		const steps = id.steps.map((s) => {
+			const known = motions.find((m) => m.id === s.clip);
+			return known ? { ...s, clip: known.clip, over: s.over ?? known.over } : s;
+		});
+		return steps.length ? rig.chain({ ...id, steps }) : null;
+	}
+
+	private async motionOf(rig: CharacterRig, motions: SceneMotion[], id: string, over: string | null): Promise<MotionData | null> {
 		const known = motions.find((m) => m.id === id);
-		const clip = known?.clip ?? (id?.endsWith('.caf') ? id : undefined);
-		return clip ? rig.motion(clip, this.over ?? known?.over ?? null) : null;
+		const clip = known?.clip ?? (id.endsWith('.caf') ? id : undefined);
+		return clip ? rig.motion(clip, over ?? known?.over ?? null) : null;
 	}
 
 	private seconds(): number {

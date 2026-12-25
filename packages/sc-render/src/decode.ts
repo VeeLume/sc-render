@@ -12,13 +12,15 @@ function numbers(bytes: ArrayBuffer, n: number): number[] {
 }
 
 /** The part of a source that comes as bytes. */
-export function byteSource(bytes: Bytes): Required<Pick<RenderSource, 'motion' | 'texture' | 'hueLut' | 'surroundings'>> {
+export function byteSource(bytes: Bytes): Required<Pick<RenderSource, 'motion' | 'chain' | 'texture' | 'hueLut' | 'surroundings'>> {
+	const motion = (b: ArrayBuffer) => {
+		const [fps, frames, bones] = numbers(b, 3);
+		return { fps, frames, bones, data: new Float32Array(b, 12) };
+	};
 	return {
-		async motion(skeleton, clip, over) {
-			const b = await bytes('motion', { path: clip, skeleton, ...(over ? { over } : {}) });
-			const [fps, frames, bones] = numbers(b, 3);
-			return { fps, frames, bones, data: new Float32Array(b, 12) };
-		},
+		motion: async (skeleton, clip, over) => motion(await bytes('motion', { path: clip, skeleton, ...(over ? { over } : {}) })),
+		chain: async (skeleton, steps, looped) =>
+			motion(await bytes('motion_chain', { skeleton, steps: JSON.stringify(steps), looped: String(looped) })),
 		async texture(path, kind, max) {
 			const b = await bytes('texture', { path, kind, max });
 			const [width, height, srgb, count, skipped] = numbers(b, 5);

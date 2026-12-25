@@ -7,6 +7,7 @@ export { Cell, type CellOptions, type CellView, type ToneMap } from './cell';
 export {
 	Library,
 	type DecodeKind,
+	type MotionChain,
 	type MotionData,
 	type RenderSource,
 	type TextureData,

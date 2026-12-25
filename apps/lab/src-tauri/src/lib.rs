@@ -1,17 +1,12 @@
 mod catalog;
-mod commands;
-mod settings;
-mod snapshot;
-mod state;
-mod store;
-
-pub use state::AppState;
+mod checks;
+mod clips;
+mod files;
 
 // Only used by the debug-only bindings export; gate the import so release
 // builds don't warn about it.
 #[cfg(all(debug_assertions, desktop))]
 use specta_typescript::Typescript;
-use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
 
 /// Where the generated TypeScript IPC bindings land. Anchored to the crate
@@ -29,10 +24,14 @@ pub fn bindings_path() -> std::path::PathBuf {
 /// without launching a window.
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
-        commands::settings_get,
-        commands::settings_save,
-        snapshot::save_snapshot,
-        snapshot::save_log,
+        checks::checks_before,
+        checks::checks_keep,
+        clips::clip_frames,
+        clips::clip_encode,
+        clips::clip_avif,
+        clips::clip_save,
+        clips::clip_copy,
+        clips::clip_show,
         catalog::list_items,
         catalog::search_items,
         catalog::item_scene,
@@ -66,26 +65,18 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut app = tauri::Builder::default();
 
-    app.plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_sc_render::init())
+    app.plugin(tauri_plugin_sc_render::init())
         .manage(catalog::CatalogState::default())
+        .manage(lab_clips::Desk::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
             catalog::start_loading(app.handle());
 
             #[cfg(desktop)]
-            {
-                app.handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())?;
-                app.handle().plugin(tauri_plugin_process::init())?;
-            }
+            app.handle()
+                .plugin(tauri_plugin_window_state::Builder::new().build())?;
 
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            let state = AppState::load(&data_dir);
-
-            app.manage(state);
             Ok(())
         })
         .run(tauri::generate_context!())

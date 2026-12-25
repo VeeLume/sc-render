@@ -23,8 +23,9 @@ apps/lab/                        sc-item-render: the lab app (Tauri + SvelteKit)
                                  (DataCore items, Starlume inventory dumps, .chf colours) and
                                  the ship damage tooling (collision shell, shots, exposure)
                                  are apps/lab/crates/lab-catalog, not part of the library.
-apps/lab/render/                 Pictures without the lab or a window (see Running it), fed by
-                                 apps/lab/crates/lab-serve over localhost.
+apps/lab/crates/lab-clips/       The picture formats a clip is exported in; videos are the page's.
+apps/lab/render/                 Pictures and clips without the lab or a window (see Running it),
+                                 fed by apps/lab/crates/lab-serve over localhost.
 ```
 
 ## Where things belong
@@ -91,8 +92,10 @@ Nothing here may ship game data: every asset is read from the local install at r
   land in the face), and `over` lays a second on top for the upper body, the way the game's
   Mannequin tables (`Players/playerMotionAimPoseCorrection.adb`) hold a carried weapon. Clips that
   travel are held on the spot. The figure is framed, and `capture` taken, in the still pose. Cloth
-  and straps stay stiff. `play` also takes a clip's path: the lab's Try on page lists every one
+  and straps stay stiff. `play` also takes a clip's path: the lab's Figure page lists every one
   (`lab-catalog/src/motions.rs`), to choose which the library offers (`motions()` in `scene.rs`).
+  `Cell.playChain` plays several after each other (`Assets::motion_chain`, `/motion_chain`): each
+  goes over into the next, and with `looped` the last into the first.
 - **Looking at the viewer** (`SceneItem.look`, `gaze.ts`, `Cell.lookAtViewer`): a character's head
   and eyes follow the camera, on top of any motion; a mannequin's never do. Neck and head are turned
   by the game's own look poses, `nw_neck_only_lookposes.aim`: a `.caf` under other chunk ids
@@ -127,8 +130,17 @@ Nothing here may ship game data: every asset is read from the local install at r
   drawing by itself, `setView` and `through` (a camera in the stage's coordinates) place the
   view, `resize` takes a pixel ratio, `ShipView.lookFrom` and `settled` do it for ships, `stats`
   counts a frame over all its passes.
-- The lab's dev run renders a fixed item set and writes snapshots and logs to
-  `%APPDATA%/icu.veelume.scitemrender/snapshots/`; compare them across renderer changes.
+- **The lab's pages** (`apps/lab/README.md`) are all laid out by `Workbench`, and what they draw
+  goes through `Drawing.run`, where only the newest counts. Figure and Clips share one figure
+  (`figure.svelte.ts`).
+- **Clips** (`apps/lab/src/lib/clips/`): `makeClip` draws a chain frame by frame with `Cell.hold`,
+  and `fit` goes down a ladder of frame rates and qualities until the file fits what `targets.ts`
+  says the app takes. WebP, GIF, APNG and JPEG XL are encoded in Rust (`lab-clips`); AVIF and WebM
+  by WebView2 as two videos, colour and cover, since it encodes no alpha; MP4 has none. Videos are
+  steered by bitrate: a fixed quantizer stays four times too large at its worst. `jxl-encoder` is
+  AGPL, so nothing of `lab-clips` may move into the library's crates.
+- **The Checks page** draws the cases of `apps/lab/render/cases` in WebView2 and compares them with
+  the pictures kept last; `just render` does the same without a window.
 
 ## Running it
 
@@ -146,10 +158,11 @@ Check a change to the renderer with pictures first; no window opens and the lab 
 just render check                                 # made-up spheres, no game needed, seconds
 just render run figures --against HEAD            # cases/figures.json, this tree beside the last commit
 just render shot '{"figure":"character","stage":"Dark bay","size":[1280,720]}' target/a.png
+just render clip '{"figure":"character","clip":{"steps":[{"clip":"idle","length":2}]}}' target/a.webp
 just render script some.mjs                       # a script of your own against the page
 ```
 
-`just render` lists the rest, `Case` in `apps/lab/render/page/main.ts` what a case can say. Look
+`just render` lists the rest, `Case` in `apps/lab/src/lib/checks/draw.ts` what a case can say. Look
 at the `sheet.png` it names, not only at the verdicts. All of it stays in `target/render`: it shows
 the game's art and the player's own things, so commit cases, never pictures. `--against` a commit
 takes its TypeScript only; for a change in Rust, `run` before it and compare with that folder.
@@ -157,7 +170,8 @@ To compare times, run a case with `frames` with and without `--of HEAD`, one rig
 times from an earlier hour say how busy the computer was.
 Answers of the catalog are kept until the game or `lab-serve` changes; the first run after that
 takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
-buffers, `window_shown` or the mouse: those still need `just dev`.
+buffers, `window_shown` or the mouse: those still need `just dev`; its Checks page covers the
+commands and the buffers.
 
 ## Releasing
 

@@ -2,14 +2,15 @@
 // themselves, so adding a destination is one edit here. The types are the
 // kit's.
 import type { NavGroup, NavItem } from '@veelume/ui';
-import { Boxes, PersonStanding, Rocket, Shirt } from 'lucide-svelte';
+import { Boxes, Film, Images, PersonStanding, Rocket } from 'lucide-svelte';
 
 /** Destinations that exist regardless of configuration. */
 const coreItems: NavItem[] = [
 	{ label: 'Items', icon: Boxes, path: '/items' },
-	{ label: 'Character', icon: PersonStanding, path: '/character' },
-	{ label: 'Try on', icon: Shirt, path: '/try-on' },
-	{ label: 'Ships', icon: Rocket, path: '/ships' }
+	{ label: 'Figure', icon: PersonStanding, path: '/figure' },
+	{ label: 'Clips', icon: Film, path: '/clips' },
+	{ label: 'Ships', icon: Rocket, path: '/ships' },
+	{ label: 'Checks', icon: Images, path: '/checks' }
 ];
 
 class Nav {
