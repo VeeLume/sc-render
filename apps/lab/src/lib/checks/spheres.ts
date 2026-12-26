@@ -8,10 +8,15 @@ interface Kind {
 	features: string[];
 	layers?: number;
 	opacity?: number;
+	/** Its layers name a file that is not there. */
+	lost?: boolean;
 }
+/** The file `material` cannot read. */
+const LOST = 'lost.mtl';
 const KINDS: Record<string, Kind> = {
 	illum: { shader: 'Illum', features: ['VERTCOLORS', 'SPECULAR_MAP', 'DECAL', 'DETAIL_MAPPING'] },
 	layerblend: { shader: 'LayerBlend_V2', features: ['BLENDLAYER', 'WEAR_LAYER', 'STENCIL_MAP', 'IRIDESCENCE', 'VERTCOLORS'], layers: 4 },
+	lostlayer: { shader: 'LayerBlend_V2', features: [], layers: 1, lost: true },
 	hardsurface: { shader: 'HardSurface', features: ['STENCIL_MAP', 'WEAR_LAYER', 'SECONDARY_LAYER', 'WEAR_DIRT_AO_VERTEX'], layers: 3 },
 	glass: { shader: 'GlassPBR', features: [], opacity: 0.4 },
 	organic: { shader: 'Organic', features: ['BLEND_MAP', 'USE_DETAIL_MAPS'] },
@@ -92,6 +97,7 @@ function texture(path: string, kind: string, size: number): TextureData {
 
 /** `<kind>.mtl`, or the material of one of its layers. */
 function material(path: string): MaterialInfo {
+	if (path === LOST) throw new Error('no such file');
 	const kind: Kind = KINDS[path.replace('.mtl', '')] ?? { shader: 'Layer', features: [] };
 	const only: SubMaterialInfo = {
 		name: 'only',
@@ -107,14 +113,14 @@ function material(path: string): MaterialInfo {
 		textures: Array.from({ length: 17 }, (_, i) => ({ slot: `TexSlot${i + 1}`, file: `${path}_${i + 1}${i === 1 ? '_ddna' : '_diff'}.tif`, tiling: [1, 1] })),
 		layers: ['Primary', 'Secondary', 'Tertiary', 'Wear'].slice(0, kind.layers ?? 0).map((name, i) => ({
 			name,
-			path: `layer${i}.mtl`,
+			path: kind.lost ? LOST : `layer${i}.mtl`,
 			submaterial: 'only',
 			tint: [1, 1, 1],
 			wear_tint: [0.5, 0.5, 0.5],
 			gloss_mult: 1,
 			wear_gloss: 0.3,
 			uv_tiling: 4,
-			palette_tint: i
+			palette_tint: kind.lost ? 1 : i
 		})),
 		params: []
 	};

@@ -16,7 +16,7 @@ export interface ResolvedLayer {
 	tiling: number;
 	/** Lighting-model weights: x cloth (ShadingModel 4), y clear coat (1, 3). */
 	model: THREE.Vector2;
-	/** The layer's own material; missing for an empty slot or unread file. */
+	/** The layer's own material, or the game's default layer; missing for an empty slot. */
 	sub?: SubMaterialInfo;
 	/** The palette replaced `f0`, so the layer's specular map plays no part. */
 	paletteF0?: boolean;
@@ -55,6 +55,31 @@ function specTint(sub: SubMaterialInfo, tint: THREE.Color): THREE.Color {
 	return new THREE.Color(1, 1, 1);
 }
 
+/** `EngineAssets/TextureMsg/ReplaceMeRelease.dds`: every pixel is this grey. */
+const REPLACE_ME = srgb([101, 101, 101]).r;
+
+/**
+ * What the game draws for a layer it cannot find: its material manager starts
+ * every layer from this one, and an empty path or a missing file leaves it so.
+ * White on a flat grey texture, kept here as the colour. Tinted like any other
+ * layer, by the palette too.
+ */
+const DEFAULT_LAYER: SubMaterialInfo = {
+	name: '',
+	shader: 'Layer',
+	features: [],
+	diffuse: [REPLACE_ME, REPLACE_ME, REPLACE_ME],
+	specular: [0, 0, 0],
+	emissive: [0, 0, 0],
+	linked_glow: 0,
+	opacity: 1,
+	shininess: 0,
+	alpha_test: 0,
+	textures: [],
+	layers: [],
+	params: []
+};
+
 /** `parent`: the LayerBlend submaterial, whose Diffuse multiplies every layer's. */
 export async function resolveLayer(lib: Library, l: LayerInfo | undefined, palette?: Palette, parent?: SubMaterialInfo): Promise<ResolvedLayer> {
 	// An empty slot, as the game's packer fills it: white, no specular, no gloss.
@@ -68,9 +93,9 @@ export async function resolveLayer(lib: Library, l: LayerInfo | undefined, palet
 		model: new THREE.Vector2()
 	};
 	if (!l) return fallback;
-	const mtl = await lib.material(l.path);
-	const sub = mtl?.submaterials.find((s) => s.name === l.submaterial) ?? mtl?.submaterials[0];
-	if (!sub) return { ...fallback, color: color(l.tint) };
+	const mtl = l.path ? await lib.material(l.path) : null;
+	// Most layer files are one material without a name, whatever the layer calls it.
+	const sub = mtl?.submaterials.find((s) => s.name === l.submaterial) ?? mtl?.submaterials[0] ?? DEFAULT_LAYER;
 	const diffSlot = slot(sub, 'TexSlot1');
 	const nrmSlot = slot(sub, 'TexSlot2');
 	const entry = l.palette_tint >= 1 && l.palette_tint <= 3 ? palette?.entries[l.palette_tint - 1] : undefined;
