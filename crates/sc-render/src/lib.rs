@@ -34,10 +34,12 @@ pub use scene::{
 pub use ship::{InteriorBrush, NodePart, ShipScene};
 pub use texture::{Mip, Rgba, TextureKind, Volume};
 
+use std::collections::HashMap;
 use std::path::Path;
 
 pub use sc_extract;
 use sc_extract::{AssetSource, Material};
+use sc_items_visuals::{Palettes, Scene};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -53,6 +55,15 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// An authored material path with its extension.
+fn mtl(path: &str) -> String {
+    if path.to_ascii_lowercase().ends_with(".mtl") {
+        path.to_string()
+    } else {
+        format!("{path}.mtl")
+    }
+}
 
 /// An open install. It keeps nothing it has read: the page does.
 pub struct Assets {
@@ -227,13 +238,34 @@ impl Assets {
         Ok(motion::Layers::new(skeleton, stance, base, top))
     }
 
+    /// Give the parts whose record names no tint palette the one their
+    /// material brings, as the game does: a ship's turrets, doors and
+    /// components, plain loot boxes. For a scene just assembled, before
+    /// [`SceneItem::new`] or [`ShipScene::new`]; without it their tinted
+    /// layers have no colour. Reads a model's file for the material it names,
+    /// each only once.
+    ///
+    /// ```no_run
+    /// # fn demo(assets: &sc_render::Assets, palettes: &sc_items_visuals::Palettes, mut scene: sc_items_visuals::Scene) {
+    /// assets.fill_palettes(&mut scene, palettes);
+    /// let ship = sc_render::ShipScene::new(&scene, "Aurora MR".into(), |g| g.to_string());
+    /// # }
+    /// ```
+    pub fn fill_palettes(&self, scene: &mut Scene, palettes: &Palettes) {
+        let mut read = HashMap::new();
+        scene.fill_palettes(palettes, |piece| {
+            read.entry((piece.geometry.clone(), piece.material.clone()))
+                .or_insert_with(|| match &piece.material {
+                    Some(path) => Material::read(&self.source, &mtl(path)).ok(),
+                    None => Material::of_geometry(&self.source, &piece.geometry).ok()?,
+                })
+                .clone()
+        });
+    }
+
     /// A `.mtl` file (authored path, extension optional).
     pub fn material(&self, path: &str) -> Result<MaterialInfo> {
-        let path = if path.to_ascii_lowercase().ends_with(".mtl") {
-            path.to_string()
-        } else {
-            format!("{path}.mtl")
-        };
+        let path = mtl(path);
         let m = Material::read(&self.source, &path)?;
         Ok(MaterialInfo::from_material(&path, m))
     }

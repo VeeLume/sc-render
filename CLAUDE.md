@@ -88,6 +88,9 @@ Nothing here may ship game data: every asset is read from the local install at r
   same way. holotable reads only the clothing type of headgear, which most hats leave empty; once it
   reads the tags, this file can go. `character_scene` applies it; after a bare `Visuals::scene` of a
   character call it yourself. An item without a model for the body is `left_out`.
+- **Tint palettes** come with the scene: a record's own, else the one its material names, which only
+  `Assets::fill_palettes` adds (the assembly itself reads no materials). A host calls it on every scene it
+  assembles, `character_scene`'s too; without it turrets, doors and components stay uncoloured.
 - **What loading costs** is mostly textures and shaders. `texture_files.rs` reads only a texture's
   levels up to the size asked for and finds its files by hash; it can go once holotable does both.
   Shaders are compiled side by side before the first draw (`compile`): a new kind of pass must do the

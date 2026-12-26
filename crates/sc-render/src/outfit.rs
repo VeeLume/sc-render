@@ -201,7 +201,7 @@ fn paint(body: &mut Part, visuals: &Visuals, sex: Body, also: &[Guid]) {
         return;
     };
     fn set(part: &mut Part, material: &str, also: &[Guid]) {
-        for piece in &mut part.pieces {
+        for piece in part.pieces.iter_mut().chain(&mut part.palette_from) {
             piece.material = Some(material.to_string());
         }
         for a in &mut part.attachments {

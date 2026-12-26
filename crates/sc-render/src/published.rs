@@ -66,6 +66,9 @@ fn follow(part: &mut Part, port_flags: &str, visuals: &Visuals, known: &[&str], 
         if let Some((geometry, material)) = answer(visual, &before, &after) {
             piece.geometry = geometry;
             piece.material = material;
+            if part.palette_from.is_some() {
+                part.palette_from = Some(piece.clone());
+            }
         }
     }
     for a in &mut part.attachments {

@@ -207,7 +207,7 @@ impl Catalog {
     pub fn ship_scene(&self, assets: &Assets, guid: &str) -> Result<Scene> {
         let guid = parse_guid(guid)?;
         let ship = self.hangar.vehicle(&guid)?;
-        sc_vehicles::scene(
+        let mut scene = sc_vehicles::scene(
             &self.visuals,
             &self.palettes,
             &guid,
@@ -215,7 +215,9 @@ impl Catalog {
             &ship.stock,
             |path| CharacterDefinition::read(assets.source(), path).map_err(|e| e.to_string()),
         )
-        .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry")))
+        .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry")))?;
+        assets.fill_palettes(&mut scene, &self.palettes);
+        Ok(scene)
     }
 
     /// A ship with its stock loadout, ready to draw, with its damage tooling.
@@ -366,6 +368,7 @@ impl Catalog {
             )
             .ok_or_else(|| Error::Catalog(format!("{guid}: no geometry path")))?;
         sc_render::follow_tags(&mut scene, &self.visuals, &self.items, body.into());
+        assets.fill_palettes(&mut scene, &self.palettes);
         Ok(self.cell(&scene, item, visual, self.label(&guid)))
     }
 
@@ -405,7 +408,11 @@ impl Catalog {
             }
         };
         let missing = || Error::Catalog(format!("{label}: not in the game data"));
-        let Outfit { scene, left_out } = outfit.ok_or_else(missing)?;
+        let Outfit {
+            mut scene,
+            left_out,
+        } = outfit.ok_or_else(missing)?;
+        assets.fill_palettes(&mut scene, p);
         let actor = scene.root.item.ok_or_else(missing)?;
         let (item, visual) = i.get(&actor).zip(v.get(&actor)).ok_or_else(missing)?;
         Ok(TryOn {
