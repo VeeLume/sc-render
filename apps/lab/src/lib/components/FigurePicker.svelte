@@ -1,15 +1,16 @@
 <script lang="ts">
 	/** Who stands there: a shop mannequin or the player's character, its body and its face. */
-	import { Segmented, Select } from '@veelume/ui';
+	import { Field, Segmented, Select, getKitContext } from '@veelume/ui';
 	import type { Body } from '$lib/bindings';
 	import { NO_LOOK, figure } from '$lib/figure.svelte';
 
 	let { onchange }: { onchange: () => void } = $props();
-	const id = $props.id();
+	const kit = getKitContext();
 </script>
 
 <div class="grid gap-2">
 	<Segmented
+		label="Who"
 		options={[
 			{ value: 'mannequin', label: 'Mannequin' },
 			{ value: 'character', label: 'Character' }
@@ -22,9 +23,10 @@
 		}}
 	/>
 	{#if figure.characterError}
-		<p class="text-xs break-words text-muted-foreground">No character to dress: {figure.characterError}</p>
+		<p class="text-xs wrap-break-word text-muted-foreground">No character to dress: {figure.characterError}</p>
 	{/if}
 	<Segmented
+		label="Body"
 		options={[
 			{ value: 'Female', label: 'Female' },
 			{ value: 'Male', label: 'Male' }
@@ -36,12 +38,10 @@
 		}}
 	/>
 	{#if figure.who === 'character'}
-		<div class="grid gap-1">
-			<label for={id} class="text-xs text-muted-foreground">Face and hair</label>
+		<Field label="Face and hair">
 			<Select
-				{id}
 				options={[
-					...figure.saved.map((f) => ({ value: f.name, label: f.name, detail: new Date(f.modified * 1000).toLocaleDateString() })),
+					...figure.saved.map((f) => ({ value: f.name, label: f.name, detail: kit.format.date(f.modified * 1000) })),
 					{ value: NO_LOOK, label: 'As the files have them' }
 				]}
 				value={figure.look}
@@ -50,6 +50,6 @@
 					onchange();
 				}}
 			/>
-		</div>
+		</Field>
 	{/if}
 </div>

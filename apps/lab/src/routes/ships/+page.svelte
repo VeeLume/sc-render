@@ -8,14 +8,26 @@
 	 */
 	import { onMount, untrack } from 'svelte';
 	import * as THREE from 'three';
-	import { Button, Placeholder, Segmented, Select, Surface, createBrowseState, type Row, type SortDef } from '@veelume/ui';
+	import {
+		Button,
+		Facts,
+		Placeholder,
+		Section,
+		Segmented,
+		Select,
+		Settings,
+		Surface,
+		Switch,
+		ViewTabs,
+		createBrowseState,
+		getKitContext,
+		type Row,
+		type SortDef
+	} from '@veelume/ui';
+	import { Slider } from '@veelume/ui/lab';
 	import type { ShipMode, SliceAxis } from '@veelume/sc-render';
 	import type { Hangar } from '$lib/hangar';
-	import Check from '$lib/components/Check.svelte';
-	import Facts from '$lib/components/Facts.svelte';
 	import HangarView from '$lib/components/HangarView.svelte';
-	import Section from '$lib/components/Section.svelte';
-	import Slider from '$lib/components/Slider.svelte';
 	import Workbench from '$lib/components/Workbench.svelte';
 	import {
 		commands,
@@ -27,6 +39,8 @@
 	} from '$lib/bindings';
 	import { Drawing, answer } from '$lib/drawing.svelte';
 	import { storedChoice, storedText } from '$lib/stored.svelte';
+
+	const kit = getKitContext();
 
 	type ShipRow = Row & { guid: string; record: string };
 
@@ -63,6 +77,14 @@
 	let sliceAt = $state(0.5);
 	let sliceFlip = $state(false);
 	const applySlice = () => hangar?.setSlice(sliceAxis, sliceAt, sliceFlip);
+	function flip(on: boolean) {
+		sliceFlip = on;
+		applySlice();
+	}
+	function showInside(on: boolean) {
+		showInterior = on;
+		hangar?.setInterior(on);
+	}
 	/** The locations to show a ship in, id and label; the picked one, `''` for the studio light. */
 	let places = $state<[string, string][]>([]);
 	const place = storedText('ships.location');
@@ -127,6 +149,11 @@
 		hangar?.setBoxes(on && showBoxes);
 		hangar?.setAllBoxes(allBoxes);
 		hangar?.setShell(on && showShell);
+	}
+
+	function show({ boxes = showBoxes, all = allBoxes, shell = showShell }) {
+		[showBoxes, allBoxes, showShell] = [boxes, all, shell];
+		applyDamage();
 	}
 
 	function openTab(next: 'view' | 'damage') {
@@ -236,7 +263,7 @@
 		})();
 	});
 
-	const fmt = (n: number, d = 1) => n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+	const fmt = (n: number, d = 1) => kit.format.number(n, { maximumFractionDigits: d, minimumFractionDigits: d });
 	const facts = $derived(
 		shown
 			? [
@@ -270,23 +297,29 @@
 				{#snippet view()}
 					<HangarView bind:hangar busy={drawing.busy || changing || sweeping} onpick={pick} />
 					{#if !shown && !drawing.busy}
-						<div class="pointer-events-none absolute inset-0 grid">
+						<!-- The view is dark in light mode, too. -->
+						<div class="dark pointer-events-none absolute inset-0 grid">
 							<Placeholder>Pick a ship to render it.</Placeholder>
 						</div>
 					{/if}
 				{/snippet}
 
 				{#snippet pane()}
-					<Segmented
-						options={[
-							{ value: 'view', label: 'View' },
-							{ value: 'damage', label: 'Damage' }
-						]}
-						value={tab.value}
-						onchange={(v) => openTab(v as 'view' | 'damage')}
-					/>
-					<Section title="Hull">
+					<!-- The first label lines up with the text below: a tab has 10px beside it. -->
+					<div class="shrink-0 border-b border-border px-[calc(var(--pad)-10px)]">
+						<ViewTabs
+							views={[
+								{ value: 'view', label: 'View' },
+								{ value: 'damage', label: 'Damage' }
+							]}
+							view={tab.value}
+							onview={(v) => openTab(v as 'view' | 'damage')}
+							class="h-(--control)"
+						/>
+					</div>
+					<Section title="Hull" note="Drag to orbit, right-drag to pan, wheel to zoom.">
 						<Segmented
+							label="How the hull is drawn"
 							options={[
 								{ value: 'holo', label: 'Holo' },
 								{ value: 'materials', label: 'Materials' },
@@ -299,14 +332,15 @@
 						{#if mode === 'holo'}
 							<Slider
 								label="Hull opacity"
-								bind:value={holoOpacity}
-								min={0}
-								max={1}
-								step={0.01}
-								oninput={() => hangar?.setHoloOpacity(holoOpacity)}
+								value={holoOpacity}
+								onchange={(v) => {
+									holoOpacity = v;
+									hangar?.setHoloOpacity(v);
+								}}
 							/>
 						{:else if mode === 'materials'}
 							<Select
+								class="w-full"
 								label="Light"
 								options={[{ value: '', label: 'Studio light' }, ...places.map(([id, label]) => ({ value: id, label }))]}
 								value={place.value}
@@ -331,6 +365,7 @@
 					{#if tab.value === 'view'}
 						<Section title="Slice">
 							<Segmented
+								label="Slice"
 								options={[
 									{ value: 'off', label: 'Off' },
 									{ value: 'z', label: 'Deck' },
@@ -344,22 +379,40 @@
 								}}
 							/>
 							{#if sliceAxis !== 'off'}
-								<Slider label="Cut at" bind:value={sliceAt} min={0} max={1} step={0.005} digits={3} oninput={applySlice} />
-								<Check bind:checked={sliceFlip} onchange={applySlice}>Keep the other side</Check>
+								<Slider
+									label="Cut at"
+									value={sliceAt}
+									step={0.005}
+									onchange={(v) => {
+										sliceAt = v;
+										applySlice();
+									}}
+								/>
+								<Settings.Row label="Keep the other side">
+									<Switch checked={sliceFlip} onchange={(v) => flip(v)} />
+								</Settings.Row>
 							{/if}
-							<Check bind:checked={showInterior} onchange={(on) => hangar?.setInterior(on)}>Interior</Check>
-							<p class="text-xs text-muted-foreground">The interior shows in X-ray or once the hull is cut.</p>
+							<Settings.Row label="Interior" hint="Shows in X-ray, or once the hull is cut.">
+								<Switch checked={showInterior} onchange={(v) => showInside(v)} />
+							</Settings.Row>
 						</Section>
-						{#if shown}<Facts {facts} />{/if}
+						{#if shown}<Section title="Ship"><Facts {facts} /></Section>{/if}
 					{:else}
 						<Section title="Show">
-							<Check bind:checked={showBoxes} onchange={applyDamage}>Component boxes</Check>
-							<Check bind:checked={allBoxes} disabled={!showBoxes} onchange={applyDamage}>Those without health, too</Check>
-							<Check bind:checked={showShell} onchange={applyDamage}>Collision shell, which shots hit</Check>
+							<Settings.Row label="Component boxes">
+								<Switch checked={showBoxes} onchange={(v) => show({ boxes: v })} />
+							</Settings.Row>
+							<Settings.Row label="Those without health, too">
+								<Switch checked={allBoxes} disabled={!showBoxes} onchange={(v) => show({ all: v })} />
+							</Settings.Row>
+							<Settings.Row label="Collision shell" hint="What the shots hit.">
+								<Switch checked={showShell} onchange={(v) => show({ shell: v })} />
+							</Settings.Row>
 						</Section>
 
 						<Section title="A click on the hull">
 							<Segmented
+								label="A click on the hull"
 								options={[
 									{ value: 'shoot', label: 'Shoots' },
 									{ value: 'select', label: 'Selects a component' }
@@ -367,9 +420,9 @@
 								value={tool}
 								onchange={(v) => (tool = v as typeof tool)}
 							/>
-							<Select label="Gun" options={guns} value={weapon?.record ?? ''} placeholder="No guns" onchange={(v) => (weaponPick.value = v)} />
-							<Slider label="Armour" bind:value={armor} min={0} max={1} step={0.01} />
-							<Slider label="Shield face" bind:value={shield} min={0} max={1} step={0.01} />
+							<Select class="w-full" label="Gun" options={guns} value={weapon?.record ?? ''} placeholder="No guns" onchange={(v) => (weaponPick.value = v)} />
+							<Slider label="Armour" value={armor} onchange={(v) => (armor = v)} />
+							<Slider label="Shield face" value={shield} onchange={(v) => (shield = v)} />
 						</Section>
 
 						{#if shot}
@@ -410,7 +463,7 @@
 										{ label: 'HP', value: selected.health != null ? fmt(selected.health, 0) : 'cannot be damaged' }
 									]}
 								/>
-								<Button variant="outline" disabled={sweeping} onclick={sweep}>Where can it be hit from?</Button>
+								<Button variant="secondary" disabled={sweeping} onclick={sweep}>Where can it be hit from?</Button>
 								{#if exposure}
 									<p class="text-xs text-muted-foreground">
 										{within} of {exposure.length} directions reach it within {fmt(reach, 2)} m, drawn in green. The shallowest:

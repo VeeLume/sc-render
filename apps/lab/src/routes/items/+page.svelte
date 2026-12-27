@@ -7,13 +7,11 @@
 	 * and the render log.
 	 */
 	import { onMount, untrack } from 'svelte';
-	import { Placeholder, Segmented, Surface, createBrowseState, type FacetDef, type Row, type SortDef } from '@veelume/ui';
+	import { Facts, Placeholder, Section, Segmented, Surface, createBrowseState, type FacetDef, type Row, type SortDef } from '@veelume/ui';
+	import { Slider } from '@veelume/ui/lab';
 	import type { AxisLock, Cell } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
-	import Facts from '$lib/components/Facts.svelte';
-	import Section from '$lib/components/Section.svelte';
-	import Slider from '$lib/components/Slider.svelte';
 	import TurnControls from '$lib/components/TurnControls.svelte';
 	import Workbench from '$lib/components/Workbench.svelte';
 	import { commands, type Body, type InventoryNode, type SceneItem } from '$lib/bindings';
@@ -22,9 +20,9 @@
 	import { INVENTORY_LIGHT } from '$lib/light';
 
 	const SLIDERS = [
-		{ key: 'lightScale', label: 'Light scale', min: 0.1, max: 10, step: 0.05, digits: 2 },
-		{ key: 'ambient', label: 'Ambient', min: 0, max: 1, step: 0.005, digits: 3 },
-		{ key: 'env', label: 'Reflections', min: 0, max: 4, step: 0.05, digits: 2 }
+		{ key: 'lightScale', label: 'Light scale', min: 0.1, max: 10, step: 0.05 },
+		{ key: 'ambient', label: 'Ambient', min: 0, max: 1, step: 0.005 },
+		{ key: 'env', label: 'Reflections', min: 0, max: 4, step: 0.05 }
 	] as const;
 
 	/** Icon pixels per inventory grid unit. */
@@ -192,9 +190,10 @@
 		{#snippet detail()}
 			<Workbench id="items" title="Details" {drawing} padded={false}>
 				{#snippet view()}
-					<Viewport source={tauriSource()} bind:cell axisLock={lock} busy={drawing.busy} class="rounded-lg border bg-[#1c2632]" />
+					<Viewport source={tauriSource()} bind:cell axisLock={lock} busy={drawing.busy} class="rounded-lg border border-border bg-[#1c2632]" />
 					{#if !current && !drawing.busy}
-						<div class="pointer-events-none absolute inset-0 grid">
+						<!-- The view is dark in light mode, too. -->
+						<div class="dark pointer-events-none absolute inset-0 grid">
 							<Placeholder>Pick an item to render it.</Placeholder>
 						</div>
 					{/if}
@@ -206,7 +205,7 @@
 								<img
 									src={icon}
 									alt="{current.label} as its inventory cell shows it"
-									class="max-w-full rounded-md border bg-[#1c2632]"
+									class="max-w-full rounded-md border border-border bg-[#1c2632]"
 									style="width: {(current.grid?.[0] ?? 2 * current.aspect) * ICON_UNIT}px"
 								/>
 							{/if}
@@ -216,6 +215,7 @@
 					<TurnControls bind:lock />
 					<Section title="Worn by">
 						<Segmented
+							label="Worn by"
 							options={[
 								{ value: 'Female', label: 'Female' },
 								{ value: 'Male', label: 'Male' }
@@ -231,13 +231,15 @@
 						{#each SLIDERS as s (s.key)}
 							<Slider
 								label={s.label}
-								bind:value={lights[s.key]}
+								value={lights[s.key]}
 								min={s.min}
 								max={s.max}
 								step={s.step}
-								digits={s.digits}
-								oninput={() => relight()}
-								onchange={() => relight(true)}
+								onchange={(v) => {
+									lights[s.key] = v;
+									relight();
+								}}
+								onsettle={() => relight(true)}
 							/>
 						{/each}
 					</Section>

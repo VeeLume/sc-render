@@ -5,15 +5,13 @@
 	 * file shows. The figure is the Figure page's, in what it wears there.
 	 */
 	import { onMount } from 'svelte';
-	import { Button, Segmented, Select } from '@veelume/ui';
+	import { Button, Facts, Icon, Loading, Section, Segmented, Select, Settings, Switch } from '@veelume/ui';
 	import { STAGES, VIEW_HINT, type Cell } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
-	import Check from '$lib/components/Check.svelte';
 	import Column from '$lib/components/Column.svelte';
 	import FigurePicker from '$lib/components/FigurePicker.svelte';
 	import MotionList from '$lib/components/MotionList.svelte';
-	import Section from '$lib/components/Section.svelte';
 	import StripView from '$lib/components/StripView.svelte';
 	import Workbench from '$lib/components/Workbench.svelte';
 	import { commands } from '$lib/bindings';
@@ -173,7 +171,7 @@
 	const tooLong = $derived(target.maxSeconds !== undefined && seconds > target.maxSeconds + 0.05);
 	const facts = $derived([
 		{ label: 'Format', value: FORMATS[format].label },
-		{ label: 'Picture', value: `${size} x ${size} pixels` },
+		{ label: 'Picture', value: `${size} by ${size} pixels` },
 		...(target.maxBytes ? [{ label: 'At most', value: bytesText(target.maxBytes) }] : []),
 		...(target.maxSeconds ? [{ label: 'Up to', value: `${target.maxSeconds} seconds` }] : [])
 	]);
@@ -205,12 +203,13 @@
 
 <Workbench id="clips" title="Export" {drawing}>
 	{#snippet lists()}
-		<Column width="w-80">
+		<Column label="Animations" width="w-80">
 			{#snippet head()}
 				<div class="grid gap-2" inert={!!making}>
 					<FigurePicker onchange={changed} />
-					<p class="text-xs text-muted-foreground">It wears what it has on <a class="underline" href="/figure">the Figure page</a>.</p>
+					<p class="text-xs text-muted-foreground">It wears what it has on <a class="text-primary underline-offset-2 hover:underline" href="/figure">the Figure page</a>.</p>
 					<Segmented
+						label="What a pick is for"
 						options={[
 							{ value: 'next', label: 'Add to the clip' },
 							{ value: 'top', label: 'On top of the block' }
@@ -226,7 +225,7 @@
 					<MotionList clips={figure.clips} playing={trying} onplay={(clip) => (trying = clip)} onadd={ready ? add : undefined} />
 				</div>
 			{:else}
-				<p class="p-3 text-muted-foreground">Loading the animations…</p>
+				<Loading label="Loading the animations" />
 			{/if}
 		</Column>
 	{/snippet}
@@ -243,14 +242,14 @@
 			</div>
 		</div>
 		{#if making || trying}
-			<div class="absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-3 rounded-md border bg-card/90 px-3 py-2 text-sm">
+			<div class="absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-(--gap) rounded-md border border-border bg-card py-1.5 pr-1.5 pl-3 text-sm">
 				{#if making}
-					<span role="status">{making}…</span>
-					<Button variant="outline" onclick={() => (stop = true)}>Stop</Button>
+					<span role="status">{making}</span>
+					<Button variant="secondary" onclick={() => (stop = true)}><Icon icon="stop" weight="fill" /> Stop</Button>
 				{:else if trying}
-					<span class="min-w-0 break-words select-text">{clipName(trying)}</span>
-					<Button disabled={!ready} onclick={() => add(trying!)}>{layer === 'top' && strip.current ? 'Put on top' : 'Add'}</Button>
-					<Button variant="outline" onclick={() => (trying = null)}>Back to the clip</Button>
+					<span class="min-w-0 wrap-break-word select-text">{clipName(trying)}</span>
+					<Button variant="secondary" disabled={!ready} onclick={() => add(trying!)}>{layer === 'top' && strip.current ? 'Put on top' : 'Add'}</Button>
+					<Button variant="ghost" onclick={() => (trying = null)}>Back to the clip</Button>
 				{/if}
 			</div>
 		{/if}
@@ -261,9 +260,10 @@
 	{/snippet}
 
 	{#snippet pane()}
-		<div class="grid gap-5" inert={!!making}>
+		<div inert={!!making}>
 			<Section title="For">
 				<Select
+					class="w-full"
 					label="For"
 					options={TARGETS.map((t) => ({ value: t.id, label: t.label }))}
 					value={target.id}
@@ -272,6 +272,7 @@
 				{#if target.note}<p class="text-xs text-muted-foreground">{target.note}</p>{/if}
 				{#if target.formats.length > 1}
 					<Select
+						class="w-full"
 						label="Format"
 						options={target.formats.map((f) => ({ value: f, label: FORMATS[f].label }))}
 						value={format}
@@ -281,17 +282,13 @@
 				<p class="text-xs text-muted-foreground">{FORMATS[format].note}</p>
 				{#if target.sizes.length > 1}
 					<Segmented
+						label="Size of the picture"
 						options={target.sizes.map((s) => ({ value: String(s), label: `${s} px` }))}
 						value={String(size)}
 						onchange={(v) => (sizePick.value = v)}
 					/>
 				{/if}
-				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-					{#each facts as f (f.label)}
-						<dt class="text-muted-foreground">{f.label}</dt>
-						<dd class="tabular-nums">{f.value}</dd>
-					{/each}
-				</dl>
+				<Facts {facts} />
 				{#if tooLong}
 					<p class="text-destructive">
 						{target.label}: {target.maxSeconds} seconds at most, and the clip has {seconds.toFixed(1)}. Shorten or remove a block.
@@ -301,6 +298,7 @@
 
 			<Section title="Background">
 				<Select
+					class="w-full"
 					label="Background"
 					options={[
 						{ value: '', label: 'See-through' },
@@ -317,15 +315,19 @@
 				{:else if !behind.value && !FORMATS[format].seeThrough}
 					<p class="text-xs text-muted-foreground">{FORMATS[format].label} cannot be see-through, so it gets a white background.</p>
 				{/if}
-				<Check bind:checked={outlined.value} disabled={onStage}>White edge like a sticker</Check>
+				<Settings.Row label="White edge like a sticker">
+					<Switch checked={outlined.value} disabled={onStage} onchange={(v) => (outlined.value = v)} />
+				</Settings.Row>
 			</Section>
 
-			<Section title="View">
-				<p class="text-xs text-muted-foreground">{VIEW_HINT}.</p>
-				{#if figure.who === 'character'}<Check bind:checked={looksAtMe.value}>Looks at the viewer</Check>{/if}
+			<Section title="View" note="{VIEW_HINT}.">
+				{#if figure.who === 'character'}
+					<Settings.Row label="Looks at the viewer">
+						<Switch checked={looksAtMe.value} onchange={(v) => (looksAtMe.value = v)} />
+					</Settings.Row>
+				{/if}
+				<Button class="w-full" disabled={!ready || !strip.blocks.length || !seconds} onclick={make}>Export</Button>
 			</Section>
-
-			<Button disabled={!ready || !strip.blocks.length || !seconds} onclick={make}>Export</Button>
 		</div>
 
 		{#if made}
@@ -335,18 +337,19 @@
 					<p class="text-muted-foreground">The lab cannot show {FORMATS[clip.format].label}.</p>
 				{:else if FORMATS[clip.format].type.startsWith('video')}
 					<!-- svelte-ignore a11y_media_has_caption -->
-					<video src={made.url} class="checkers w-48 rounded-md border" autoplay loop muted></video>
+					<video src={made.url} class="checkers w-48 rounded-md border border-border" autoplay loop muted></video>
 				{:else}
-					<img src={made.url} alt="The finished clip" class="checkers w-48 rounded-md border" />
+					<img src={made.url} alt="The finished clip" class="checkers w-48 rounded-md border border-border" />
 				{/if}
-				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-					<dt class="text-muted-foreground">Size</dt>
-					<dd class="tabular-nums {clip.fits ? '' : 'text-destructive'}">{bytesText(clip.bytes.length)}</dd>
-					<dt class="text-muted-foreground">Frames</dt>
-					<dd class="tabular-nums">{clip.frames}, {clip.fps} a second</dd>
-					<dt class="text-muted-foreground">File</dt>
-					<dd class="text-xs leading-5 break-all select-text">{made.path}</dd>
-				</dl>
+				<Facts
+					class="select-text"
+					facts={[
+						{ label: 'Size', value: bytesText(clip.bytes.length) },
+						{ label: 'Frames', value: String(clip.frames) },
+						{ label: 'Frames a second', value: String(clip.fps) },
+						{ label: 'File', value: made.path, mono: true }
+					]}
+				/>
 				{#if !clip.fits}
 					<p class="text-destructive">
 						It does not get smaller than this, and {bytesText(limit ?? 0)} are allowed. A shorter clip helps most.
@@ -354,13 +357,14 @@
 				{/if}
 				<div class="flex flex-wrap gap-2">
 					<Button
+						variant="secondary"
 						onclick={() =>
 							answer(commands.clipCopy(made!.path)).then(
 								() => (copied = true),
 								(e) => drawing.fail(e)
 							)}>{copied ? 'Copied, paste it into a chat' : 'Copy the file'}</Button
 					>
-					<Button variant="outline" onclick={() => answer(commands.clipShow(made!.path)).catch((e) => drawing.fail(e))}>Show in folder</Button>
+					<Button variant="ghost" onclick={() => answer(commands.clipShow(made!.path)).catch((e) => drawing.fail(e))}>Show in folder</Button>
 				</div>
 			</Section>
 		{/if}

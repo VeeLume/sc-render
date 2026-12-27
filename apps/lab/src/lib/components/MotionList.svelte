@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { Plus } from 'lucide-svelte';
-	import { Select } from '@veelume/ui';
+	import { Button, Icon, SearchField, Select, createWindow, getKitContext } from '@veelume/ui';
 
 	/**
 	 * Every animation of a body, to find by folder or by any words of its
@@ -21,8 +20,7 @@
 		onadd?: (clip: string) => void;
 	} = $props();
 
-	/** Rows drawn at once; there are thousands. */
-	const PAGE = 200;
+	const kit = getKitContext();
 
 	/** Below the body's folder: `animations/characters/human/<body>/`. */
 	const inBody = (clip: string) => clip.slice(clip.indexOf('#') + 1).split('/').slice(4);
@@ -36,7 +34,6 @@
 
 	let search = $state('');
 	let folder = $state('');
-	let shown = $state(PAGE);
 	let list = $state<HTMLUListElement>();
 
 	const folders = $derived.by(() => {
@@ -54,11 +51,12 @@
 			return words.every((w) => path.includes(w));
 		});
 	});
+	// Only the rows in sight are drawn; there are thousands.
+	const win = createWindow(() => found.length, { estimate: 52 });
 
 	$effect(() => {
 		void found;
-		shown = PAGE;
-		if (list) list.scrollTop = 0;
+		win.scrollTo(0);
 	});
 
 	async function step(e: KeyboardEvent) {
@@ -69,64 +67,65 @@
 		const at = found.indexOf(playing ?? '');
 		const next = at < 0 ? 0 : at + by;
 		if (!found[next]) return;
-		if (next >= shown) shown += PAGE;
 		onplay(found[next]);
+		win.scrollTo(next);
 		await tick();
-		list?.querySelectorAll<HTMLButtonElement>('button[data-clip]')[next]?.focus();
+		list?.querySelector<HTMLButtonElement>(`[data-index="${next}"] button`)?.focus({ preventScroll: true });
 	}
 </script>
 
-<div class="grid shrink-0 gap-2 border-b p-3">
-	<input
-		type="text"
-		class="h-9 w-full rounded-md border bg-background px-3 text-sm"
-		placeholder="Search, e.g. stand salute"
-		aria-label="Search animations"
-		bind:value={search}
+<div class="grid shrink-0 gap-2 border-b border-border px-(--pad) py-(--gap)">
+	<SearchField
+		label="Search animations"
+		placeholder="Words, such as stand salute"
+		value={search}
+		onsearch={(q) => (search = q)}
 		onkeydown={step}
 	/>
 	<Select
 		label="Folder"
-		options={[{ value: '', label: 'All folders' }, ...folders.map(([f, n]) => ({ value: f, label: f, detail: n.toLocaleString('en') }))]}
+		options={[{ value: '', label: 'All folders' }, ...folders.map(([f, n]) => ({ value: f, label: f, detail: kit.format.number(n) }))]}
 		value={folder}
 		onchange={(v) => (folder = v)}
 	/>
-	<p class="text-xs text-muted-foreground tabular-nums">{found.length.toLocaleString('en')} {found.length === 1 ? 'animation' : 'animations'}</p>
+	<p class="text-xs text-muted-foreground tabular-nums" role="status">
+		{kit.format.number(found.length)}
+		{found.length === 1 ? 'animation' : 'animations'}
+	</p>
 </div>
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<ul bind:this={list} class="min-h-0 flex-1 overflow-y-auto" onkeydown={step}>
-	{#each found.slice(0, shown) as clip (clip)}
-		<li class="flex border-b last:border-b-0 {clip === playing ? 'bg-primary/15' : 'hover:bg-accent'}">
-			<button
-				type="button"
-				data-clip
-				class="block min-w-0 flex-1 px-3 py-2 text-left"
-				aria-pressed={clip === playing}
-				onclick={() => onplay(clip)}
-			>
-				<span class="block break-words">{nameOf(clip)}</span>
-				<span class="block text-xs break-words text-muted-foreground">{folderOf(clip)}</span>
-			</button>
-			{#if onadd}
-				<button
-					type="button"
-					class="px-3 text-muted-foreground hover:text-foreground"
-					aria-label="Add {nameOf(clip)}"
-					title="Add"
-					onclick={() => onadd(clip)}><Plus class="size-4" /></button
+<div class="min-h-0 flex-1 overflow-y-auto" {@attach win.container}>
+	{#if found.length}
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<ul bind:this={list} class="relative" style:height={win.active ? `${win.height}px` : undefined} onkeydown={step}>
+			{#each found.slice(win.start, win.end) as clip, i (clip)}
+				{@const on = clip === playing}
+				<li
+					data-index={win.start + i}
+					{@attach win.item}
+					class="flex items-center border-b border-border pr-1 {win.active ? 'absolute inset-x-0 top-0' : ''} {on
+						? 'bg-accent text-accent-foreground'
+						: 'hover:bg-muted'}"
+					style:transform={win.active ? `translateY(${win.tops[i]}px)` : undefined}
+					aria-setsize={win.active ? found.length : undefined}
+					aria-posinset={win.active ? win.start + i + 1 : undefined}
 				>
-			{/if}
-		</li>
+					<button
+						type="button"
+						class="block min-h-(--row-double) min-w-0 flex-1 py-1.5 pr-2 pl-(--pad) text-left focus-visible:ring-2 focus-visible:ring-ring
+						       focus-visible:outline-none focus-visible:ring-inset"
+						aria-pressed={on}
+						onclick={() => onplay(clip)}
+					>
+						<span class="block wrap-break-word">{nameOf(clip)}</span>
+						<span class="block text-xs wrap-break-word text-muted-foreground">{folderOf(clip)}</span>
+					</button>
+					{#if onadd}
+						<Button variant="ghost" size="icon" title="Add {nameOf(clip)}" onclick={() => onadd(clip)}><Icon icon="add" /></Button>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	{:else}
-		<li class="p-6 text-center text-muted-foreground">No animation has all of these words.</li>
-	{/each}
-	{#if found.length > shown}
-		<li class="p-3">
-			<button
-				type="button"
-				class="w-full rounded-md border px-3 py-2 hover:bg-accent"
-				onclick={() => (shown += PAGE)}>Show more</button
-			>
-		</li>
+		<p class="p-6 text-center text-muted-foreground">No animation has all of these words.</p>
 	{/if}
-</ul>
+</div>

@@ -35,7 +35,7 @@ src/lib/bindings.ts      GENERATED from the commands in src-tauri/src/lib.rs
 src/lib/figure.svelte.ts who the figure is and what it wears, for Figure and Clips
 src/lib/clips/           a clip: its blocks, what each app takes, frames, videos
 src/lib/checks/          drawing a case; also what `just render` draws with
-src/lib/components/      Workbench is the layout every page uses
+src/lib/components/      Workbench is the layout every page uses; the rest is `@veelume/ui`
 render/                  pictures and clips without the lab or a window
 crates/lab-catalog/      the game's items, animations, characters, ships and locations
 crates/lab-clips/        the picture formats: WebP, GIF, APNG, JPEG XL, AVIF's container
@@ -51,7 +51,9 @@ folder. They show the game's art, so they stay out of the repository.
 - **`bindings.ts` is generated** on every debug build from the commands in `collect_commands!`:
   `cargo run -p sc-item-render --features bindgen --bin export-bindings`.
 - **A page re-mounts on every visit.** What should outlive that is in `src/lib`.
-- **Colours live in `theme.css`**, control heights follow `--density-target`.
+- **`theme.css` is GENERATED** by the kit's `veelume-theme`; the command is in its first lines. Sizes
+  and gaps are the kit's too: `--control`, `--row`, `--pad`, `--gap`.
+- **Icons go by what they mean** (`<Icon icon="delete" />`). The lab's own are in `src/lib/icons`.
 - **`jxl-encoder` is under the AGPL.** That is fine for a lab nobody is given a build of. It must
   not get into the renderer's own crates, and a release of the lab would have to drop it.
 

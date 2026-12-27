@@ -15,12 +15,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@veelume/sc-render": "workspace:*",
-    "@veelume/ui": "github:VeeLume/veelume-ui#v0.1.13&path:packages/ui",
-    "bits-ui": "2.18.1",
-    "lucide-svelte": "^1.0.1",
+    "@veelume/ui": "github:VeeLume/veelume-ui#v0.2.1&path:packages/ui",
     "mediabunny": "^1.66.8",
-    "shadcn-svelte": "^1.2.5",
-    "tailwind-variants": "^3.2.2",
     "three": "^0.186.1"
   },
   "devDependencies": {

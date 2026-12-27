@@ -6,9 +6,9 @@
 	 */
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
-	import { Button, Progress, Select, StatusBadge, type StatusTone } from '@veelume/ui';
+	import { Button, Progress, Section, Select, StatusBadge, type StatusTone } from '@veelume/ui';
 	import { tauriSource } from '@veelume/sc-render/tauri';
-	import Section from '$lib/components/Section.svelte';
+	import Column from '$lib/components/Column.svelte';
 	import Workbench from '$lib/components/Workbench.svelte';
 	import { commands } from '$lib/bindings';
 	import { Artist, nameOf, type Case } from '$lib/checks/draw';
@@ -137,36 +137,37 @@
 
 <Workbench id="checks" title="Check" {drawing}>
 	{#snippet lists()}
-		<section class="flex w-80 shrink-0 flex-col overflow-hidden rounded-lg border bg-card text-sm">
+		<Column label="Pictures" width="w-80">
 			<ul class="min-h-0 flex-1 overflow-y-auto">
 				{#each results as r, i (r.name)}
-					<li class="border-b last:border-b-0">
+					<li class="border-b border-border last:border-b-0">
 						<button
 							type="button"
-							class="flex w-full items-center gap-3 px-3 py-2 text-left {i === selected ? 'bg-primary/15' : 'hover:bg-accent'}"
+							class="flex min-h-(--row) w-full items-center gap-(--gap) px-(--pad) py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring
+							       focus-visible:outline-none focus-visible:ring-inset {i === selected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}"
 							aria-pressed={i === selected}
 							onclick={() => (selected = i)}
 						>
-							<span class="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
+							<span class="min-w-0 flex-1 truncate" data-tip={r.name}>{r.name}</span>
 							<StatusBadge status={r.verdict} map={{ [r.verdict]: { label: () => r.verdict, tone: r.tone } }} />
 						</button>
 					</li>
 				{:else}
-					<li class="p-4 text-muted-foreground">{drawing.busy ? 'Drawing the first picture…' : 'Run a set to see its pictures.'}</li>
+					<li class="p-(--pad) text-muted-foreground">{drawing.busy ? 'Drawing the first picture…' : 'Run a set to see its pictures.'}</li>
 				{/each}
 			</ul>
-		</section>
+		</Column>
 	{/snippet}
 
 	{#snippet view()}
-		<div class="h-full overflow-auto rounded-lg border bg-card p-3 text-sm">
+		<div class="h-full overflow-auto rounded-lg border border-border bg-card p-(--pad) text-sm">
 			{#if current}
 				{#if current.detail}<p class="mb-3 whitespace-pre-line select-text">{current.detail}</p>{/if}
 				<div class="grid grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] gap-3">
 					{#each pictures as p (p.label)}
 						<figure class="grid content-start gap-1">
 							<figcaption class="text-xs text-muted-foreground">{p.label}</figcaption>
-							<img src="data:image/png;base64,{p.png}" alt="{current.name}, {p.label}" class="w-full rounded-md border bg-[#1c2632]" />
+							<img src="data:image/png;base64,{p.png}" alt="{current.name}, {p.label}" class="w-full rounded-md border border-border bg-[#1c2632]" />
 						</figure>
 					{/each}
 				</div>
@@ -175,22 +176,22 @@
 	{/snippet}
 
 	{#snippet pane()}
-		<Section title="What to draw">
+		<Section title="What to draw" note="Compared with the pictures kept last on this computer. They stay out of the repository.">
 			<Select
+				class="w-full"
 				label="Set"
 				options={Object.entries(SETS).map(([value, s]) => ({ value, label: s.label, detail: String(s.cases.length) }))}
 				value={set.value}
 				disabled={drawing.busy}
 				onchange={(v) => (set.value = v as Id)}
 			/>
-			<Button disabled={drawing.busy} onclick={run}>Draw and compare</Button>
+			<Button class="w-full" disabled={drawing.busy} onclick={run}>Draw and compare</Button>
 			{#if drawing.busy}
 				<Progress value={results.length} max={count} label={SETS[shown].label} detail="{results.length} of {count}" />
 			{:else if done}
 				<p>{summary}</p>
-				<Button variant="outline" disabled={kept} onclick={keep}>{kept ? 'Kept' : 'Compare with these from now on'}</Button>
+				<Button variant="secondary" class="w-full" disabled={kept} onclick={keep}>{kept ? 'Kept' : 'Compare with these from now on'}</Button>
 			{/if}
-			<p class="text-xs text-muted-foreground">Compared with the pictures kept last on this computer. They stay out of the repository.</p>
 		</Section>
 	{/snippet}
 </Workbench>
