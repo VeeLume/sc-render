@@ -52,6 +52,8 @@ pub struct NodeInfo {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubmeshInfo {
     pub material: u32,
+    /// The node it is drawn at; `None` when it is drawn at the file's
+    /// origin, where the file's nodes only place helpers.
     pub node: Option<u32>,
     pub first_index: u32,
     pub index_count: u32,
@@ -109,7 +111,7 @@ impl Model {
                 .iter()
                 .map(|s| SubmeshInfo {
                     material: s.material as u32,
-                    node: s.node.map(|n| n as u32),
+                    node: s.node.filter(|_| !g.ignores_nodes).map(|n| n as u32),
                     zone: s.zone,
                     first_index: s.first_index,
                     index_count: s.index_count,

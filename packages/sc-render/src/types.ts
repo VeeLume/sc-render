@@ -554,7 +554,12 @@ export type SubMaterialInfo = { name: string; shader: string; features: string[]
  */
 linked_glow: number; opacity: number; shininess: number; alpha_test: number; textures: TextureSlot[]; layers: LayerInfo[]; params: ([string, string])[] }
 
-export type SubmeshInfo = { material: number; node: number | null; first_index: number; index_count: number; 
+export type SubmeshInfo = { material: number; 
+/**
+ * The node it is drawn at; `None` when it is drawn at the file's
+ * origin, where the file's nodes only place helpers.
+ */
+node: number | null; first_index: number; index_count: number; 
 /**
  * The body zone a worn piece covers, as [`ScenePart::hidden_zones`]
  * names it.

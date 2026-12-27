@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use sc_extract::MeshGeometry;
+use sc_extract::{MeshGeometry, node_transforms};
 use serde::{Deserialize, Serialize};
 
 use crate::{Assets, BoneInfo, MaterialInfo, ScenePart, ScenePiece};
@@ -362,7 +362,7 @@ fn collect(
             .or_else(|| g.material_path(&piece.geometry))
             .and_then(|m| materials.get(&m.to_ascii_lowercase()));
         let Some(material) = material else { continue };
-        let nodes = node_matrices(g);
+        let places = g.submesh_transforms();
         let mut list = Vec::new();
         for (submesh, s) in g.submeshes.iter().enumerate() {
             let Some(sub) = material.submaterials.get(s.material as usize) else {
@@ -386,11 +386,7 @@ fn collect(
             list.push(Instance {
                 mesh: g.clone(),
                 submesh,
-                at: s
-                    .node
-                    .and_then(|n| nodes.get(n))
-                    .copied()
-                    .unwrap_or(IDENTITY),
+                at: places[submesh],
             });
         }
         if !list.is_empty() {
@@ -527,29 +523,6 @@ fn normalise(v: [f32; 3]) -> [f32; 3] {
     if len > 0.0 { v.map(|c| c / len) } else { v }
 }
 
-/// Each node's placement within its file.
-fn node_matrices(g: &MeshGeometry) -> Vec<Affine> {
-    fn resolve(g: &MeshGeometry, i: usize, done: &mut [Option<Affine>], depth: usize) -> Affine {
-        if let Some(m) = done[i] {
-            return m;
-        }
-        let node = &g.nodes[i];
-        let m = match node
-            .parent
-            .filter(|&p| p < g.nodes.len() && depth < g.nodes.len())
-        {
-            Some(p) => multiply(&resolve(g, p, done, depth + 1), &node.transform),
-            None => node.transform,
-        };
-        done[i] = Some(m);
-        m
-    }
-    let mut done = vec![None; g.nodes.len()];
-    (0..g.nodes.len())
-        .map(|i| resolve(g, i, &mut done, 0))
-        .collect()
-}
-
 /// A part's geometry nodes (lower-case name, placement) in the order a search
 /// for an attachment's node meets them: piece by piece, parents first.
 fn nodes_of(
@@ -561,7 +534,7 @@ fn nodes_of(
         let Some(g) = meshes.get(&piece.geometry.to_ascii_lowercase()) else {
             continue;
         };
-        let matrices = node_matrices(g);
+        let matrices = node_transforms(&g.nodes);
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
         let mut roots = Vec::new();
         for (i, node) in g.nodes.iter().enumerate() {
