@@ -4,11 +4,10 @@
 	 * are long. A click picks one to change below; dragging or the arrow keys
 	 * move it.
 	 */
-	import { Button } from '@veelume/ui';
+	import { Button, Icon, Switch } from '@veelume/ui';
+	import { Slider } from '@veelume/ui/lab';
 	import { SHORTEST, strip, type Block } from '$lib/clips/strip.svelte';
 	import { clipName } from '$lib/figure.svelte';
-	import Check from './Check.svelte';
-	import Slider from './Slider.svelte';
 
 	let {
 		seconds,
@@ -22,6 +21,7 @@
 		disabled?: boolean;
 	} = $props();
 
+	const id = $props.id();
 	const current = $derived(strip.current);
 	const at = $derived(strip.blocks.findIndex((b) => b.id === strip.selected));
 	/** A held pose has no end; of an animation, what is left after its start, and round again. */
@@ -50,24 +50,34 @@
 	}
 </script>
 
-<section class="grid shrink-0 gap-3 rounded-lg border bg-card p-3 text-sm" inert={disabled}>
-	<div class="flex items-center gap-4">
+<section
+	data-region
+	aria-label="Clip"
+	class="grid shrink-0 gap-(--gap) rounded-lg border border-border bg-card p-(--pad) text-sm"
+	inert={disabled}
+>
+	<div class="flex flex-wrap items-center gap-(--gap) whitespace-nowrap">
 		<h2 class="font-semibold">Clip</h2>
 		<span class="text-muted-foreground tabular-nums">{seconds.toFixed(1)} s</span>
-		<div class="ml-auto"><Check bind:checked={strip.looped}>Loop smoothly</Check></div>
+		<div class="ml-auto flex items-center gap-(--gap)">
+			<label for={id}>Loop smoothly</label>
+			<Switch {id} checked={strip.looped} onchange={(v) => (strip.looped = v)} />
+		</div>
 	</div>
 
 	{#if strip.blocks.length}
 		<div class="relative overflow-x-auto pb-1">
 			<ol bind:this={row} class="flex min-w-full gap-1">
 				{#each strip.blocks as b, i (b.id)}
+					{@const on = b.id === strip.selected}
 					<li class="min-w-24" style="flex: {b.length} 1 0">
 						<button
 							type="button"
-							class="block w-full cursor-grab touch-none rounded-md border px-2 py-2 text-left select-none
-							       {b.id === strip.selected ? 'border-primary bg-primary/15' : 'bg-background hover:bg-accent'}"
-							aria-pressed={b.id === strip.selected}
-							title={clipName(b.clip)}
+							class="block w-full cursor-grab touch-none rounded-sm border px-2 py-1.5 text-left select-none focus-visible:ring-2
+							       focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset
+							       {on ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-background hover:bg-muted'}"
+							aria-pressed={on}
+							data-tip={clipName(b.clip)}
 							onclick={() => (strip.selected = b.id)}
 							onkeydown={(e) => key(e, b, i)}
 							onpointerdown={(e) => {
@@ -89,34 +99,43 @@
 			<div class="absolute bottom-0 left-0 h-0.5 bg-primary" style="width: {seconds ? (time / seconds) * 100 : 0}%"></div>
 		</div>
 	{:else}
-		<p class="rounded-md border border-dashed p-4 text-center text-muted-foreground">Add an animation from the list to start.</p>
+		<p class="rounded-md border border-dashed border-border p-4 text-center text-muted-foreground">Add an animation from the list to start.</p>
 	{/if}
 
 	{#if current}
-		<div class="grid grid-cols-3 gap-4">
+		<div class="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-(--pad)">
 			<Slider
 				label="Start, in seconds"
-				bind:value={current.start}
-				min={0}
+				value={current.start}
 				max={Math.max(0.1, current.full - 0.1)}
 				step={0.05}
 				disabled={!current.full}
+				onchange={(v) => (current.start = v)}
 			/>
-			<Slider label="Length, in seconds" bind:value={current.length} min={SHORTEST} max={longest} step={0.05} />
+			<Slider
+				label="Length, in seconds"
+				value={current.length}
+				min={SHORTEST}
+				max={longest}
+				step={0.05}
+				onchange={(v) => (current.length = v)}
+			/>
 			<Slider
 				label="Blend, in seconds"
-				bind:value={current.blend}
-				min={0}
+				value={current.blend}
 				max={1.5}
 				step={0.05}
 				disabled={!strip.looped && at === strip.blocks.length - 1}
+				onchange={(v) => (current.blend = v)}
 			/>
 		</div>
 		<div class="flex flex-wrap gap-2">
-			<Button variant="outline" disabled={at === 0} onclick={() => strip.move(current.id, at - 1)}>Move left</Button>
-			<Button variant="outline" disabled={at === strip.blocks.length - 1} onclick={() => strip.move(current.id, at + 1)}>Move right</Button>
-			{#if current.over}<Button variant="outline" onclick={() => (current.over = null)}>Nothing on top</Button>{/if}
-			<Button variant="outline" onclick={() => strip.remove(current.id)}>Remove</Button>
+			<Button variant="secondary" disabled={at === 0} onclick={() => strip.move(current.id, at - 1)}><Icon icon="back" /> Move left</Button>
+			<Button variant="secondary" disabled={at === strip.blocks.length - 1} onclick={() => strip.move(current.id, at + 1)}
+				><Icon icon="forward" /> Move right</Button
+			>
+			{#if current.over}<Button variant="secondary" onclick={() => (current.over = null)}>Nothing on top</Button>{/if}
+			<Button variant="ghost" class="ml-auto" onclick={() => strip.remove(current.id)}><Icon icon="delete" /> Remove</Button>
 		</div>
 	{/if}
 </section>

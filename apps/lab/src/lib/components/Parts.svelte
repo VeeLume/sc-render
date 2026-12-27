@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** What the character has on in the game, as a tree: a part switched off is not drawn, nor what hangs on it. */
-	import { ChevronDown, ChevronRight } from 'lucide-svelte';
 	import { SvelteSet } from 'svelte/reactivity';
+	import { Checkbox, Icon } from '@veelume/ui';
 	import type { InventoryNode } from '$lib/bindings';
 
 	let { root, hidden, onchange }: { root: InventoryNode; hidden: SvelteSet<string>; onchange: () => void } = $props();
@@ -12,24 +12,25 @@
 </script>
 
 {#snippet node(n: InventoryNode, depth: number, above: boolean)}
-	{@const off = above || hidden.has(n.geid)}
+	{@const open = !collapsed.has(n.geid)}
 	<li>
-		<div class="flex items-center gap-1.5 py-0.5" style="padding-left: {depth * 14}px">
+		<div class="flex items-start gap-1 py-1" style="padding-left: {depth * 16}px">
 			{#if n.attached.length}
 				<button
 					type="button"
-					class="w-4 text-muted-foreground hover:text-foreground"
-					aria-label="{collapsed.has(n.geid) ? 'Expand' : 'Collapse'} {n.label}"
-					onclick={() => flip(collapsed, n.geid)}
+					class="vk-control grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground
+					       focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					aria-label="What hangs on {n.label}"
+					aria-expanded={open}
+					onclick={() => flip(collapsed, n.geid)}><Icon icon={open ? 'expand' : 'open'} /></button
 				>
-					{#if collapsed.has(n.geid)}<ChevronRight class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
-				</button>
 			{:else}
-				<span class="w-4"></span>
+				<span class="w-6 shrink-0"></span>
 			{/if}
-			<label class="flex min-w-0 items-center gap-1.5">
-				<input
-					type="checkbox"
+			<div class="min-w-0 flex-1 pt-0.5" data-tip={n.guid ? n.record : undefined}>
+				<Checkbox
+					label={n.label}
+					hint={n.guid ? (n.port ?? undefined) : 'It has no shape, so it is not drawn.'}
 					checked={!hidden.has(n.geid)}
 					disabled={!depth || !n.guid || above}
 					onchange={() => {
@@ -37,15 +38,11 @@
 						onchange();
 					}}
 				/>
-				<span class="truncate {off || !n.guid ? 'text-muted-foreground' : ''}" title={n.guid ? n.record : 'Not drawn: it has no shape'}>
-					{n.label}
-				</span>
-			</label>
-			{#if n.port}<span class="truncate text-xs text-muted-foreground">{n.port}</span>{/if}
+			</div>
 		</div>
-		{#if n.attached.length && !collapsed.has(n.geid)}
+		{#if n.attached.length && open}
 			<ul>
-				{#each n.attached as c (c.geid)}{@render node(c, depth + 1, off)}{/each}
+				{#each n.attached as c (c.geid)}{@render node(c, depth + 1, above || hidden.has(n.geid))}{/each}
 			</ul>
 		{/if}
 	</li>

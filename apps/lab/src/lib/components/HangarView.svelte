@@ -38,11 +38,10 @@
 	});
 </script>
 
-<div bind:this={box} class="relative h-full min-h-0 w-full overflow-hidden rounded-lg border bg-[#1c2632]">
+<div bind:this={box} class="relative h-full min-h-0 w-full overflow-hidden rounded-lg border border-border bg-[#1c2632]">
 	<canvas
 		bind:this={canvas}
 		class="absolute inset-0 block size-full touch-none"
-		title="Drag to orbit, right-drag to pan, wheel to zoom, click to act"
 		onpointerdown={(e) => {
 			if (e.button === 0) down = { x: e.clientX, y: e.clientY, id: e.pointerId };
 		}}

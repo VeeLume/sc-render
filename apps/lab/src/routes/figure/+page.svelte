@@ -5,8 +5,7 @@
 	 * what came off for them.
 	 */
 	import { onMount } from 'svelte';
-	import { X } from 'lucide-svelte';
-	import { Button, Picker, Segmented } from '@veelume/ui';
+	import { Button, Icon, Loading, Picker, Section, Segmented } from '@veelume/ui';
 	import { STAGES, type AxisLock, type Cell } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
@@ -14,7 +13,6 @@
 	import FigurePicker from '$lib/components/FigurePicker.svelte';
 	import MotionList from '$lib/components/MotionList.svelte';
 	import Parts from '$lib/components/Parts.svelte';
-	import Section from '$lib/components/Section.svelte';
 	import TurnControls from '$lib/components/TurnControls.svelte';
 	import Workbench from '$lib/components/Workbench.svelte';
 	import type { ItemSummary } from '$lib/bindings';
@@ -165,26 +163,25 @@
 </script>
 
 {#snippet entry(label: string, value: string, active: boolean, onclick: () => void, item?: ItemSummary)}
-	<li class="flex items-center rounded-md {active ? 'bg-accent' : 'hover:bg-accent/50'}">
-		<button type="button" class="min-w-0 flex-1 px-2 py-1 text-left" aria-pressed={active} {onclick}>
+	<li class="flex items-center rounded-md {active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}">
+		<button
+			type="button"
+			class="min-w-0 flex-1 rounded-md px-2 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+			aria-pressed={active}
+			{onclick}
+		>
 			<span class="block">{label}</span>
-			<span class="block truncate text-xs text-muted-foreground" title={value}>{value}</span>
+			<span class="block truncate text-xs text-muted-foreground" data-tip={value}>{value}</span>
 		</button>
 		{#if item}
-			<button
-				type="button"
-				class="p-2 text-muted-foreground hover:text-foreground"
-				aria-label="Take off {item.label}"
-				title="Take off"
-				onclick={() => pick(item)}><X class="size-4" /></button
-			>
+			<Button variant="ghost" size="icon" title="Take off {item.label}" onclick={() => pick(item)}><Icon icon="close" /></Button>
 		{/if}
 	</li>
 {/snippet}
 
 <Workbench id="figure" title="Settings" {drawing}>
 	{#snippet lists()}
-		<Column width="w-56">
+		<Column label="What it wears" width="w-60">
 			{#snippet head()}<FigurePicker onchange={changed} />{/snippet}
 			<div class="min-h-0 flex-1 overflow-y-auto p-2">
 				<ul>
@@ -194,7 +191,7 @@
 					{/if}
 				</ul>
 				{#each GROUPS as g (g.label)}
-					<h3 class="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{g.label}</h3>
+					<h2 class="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{g.label}</h2>
 					<ul>
 						{#each g.slots as s (s.id)}
 							{@const item = wornIn.get(s.id)}
@@ -204,14 +201,15 @@
 				{/each}
 			</div>
 			{#snippet foot()}
-				<Button variant="outline" disabled={!figure.character || loading || own} onclick={wearOwn}>Own gear</Button>
-				<Button variant="outline" disabled={!on.length && !own} onclick={() => wear([])}>Take everything off</Button>
+				<Button variant="secondary" disabled={!figure.character || loading || own} onclick={wearOwn}>Own gear</Button>
+				<Button variant="ghost" disabled={!on.length && !own} onclick={() => wear([])}>Take everything off</Button>
 			{/snippet}
 		</Column>
 		{#if list === 'motion'}
-			<Column width="w-80">
+			<Column label="Animations" width="w-80">
 				{#snippet head()}
 					<Segmented
+						label="What a pick is for"
 						options={[
 							{ value: 'body', label: 'Whole body' },
 							{ value: 'top', label: 'On top' }
@@ -221,6 +219,7 @@
 					/>
 					{#if layer === 'body'}
 						<Segmented
+							label="Without an animation"
 							options={[
 								{ value: 'idle', label: 'Idle' },
 								{ value: '', label: 'Still' },
@@ -231,7 +230,7 @@
 						/>
 					{:else}
 						<p class="text-xs text-muted-foreground">Laid over it for the upper body, such as a carried weapon.</p>
-						<Button variant="outline" disabled={!over} onclick={() => play(motion, null)}>Nothing on top</Button>
+						<Button variant="secondary" disabled={!over} onclick={() => play(motion, null)}>Nothing on top</Button>
 					{/if}
 				{/snippet}
 				{#if figure.clips.length}
@@ -241,14 +240,14 @@
 						onplay={(clip) => (layer === 'body' ? play(clip, over) : play(motion, clip))}
 					/>
 				{:else}
-					<p class="p-3 text-muted-foreground">Loading the animations…</p>
+					<Loading label="Loading the animations" />
 				{/if}
 			</Column>
 		{:else if list === 'parts' && figure.character}
-			<Column width="w-96">
+			<Column label="Parts" width="w-96">
 				{#snippet head()}
 					<Button
-						variant="outline"
+						variant="secondary"
 						disabled={!figure.hidden.size}
 						onclick={() => {
 							figure.hidden.clear();
@@ -261,7 +260,7 @@
 				</div>
 			</Column>
 		{:else if slot}
-			<Column>
+			<Column label={slot.label}>
 				{#snippet head()}
 					<div class="flex items-center justify-between">
 						<h2 class="font-semibold">{slot.label}</h2>
@@ -269,7 +268,7 @@
 					</div>
 				{/snippet}
 				{#if loading}
-					<p class="p-3 text-muted-foreground">Loading the items…</p>
+					<Loading label="Loading the items" />
 				{:else}
 					{#key slot.id}
 						<Picker
@@ -284,12 +283,13 @@
 								{@const worn = on.includes(item.guid)}
 								<button
 									type="button"
-									class="block w-full border-b px-3 py-2 text-left last:border-b-0 {worn ? 'bg-primary/15' : 'hover:bg-accent'}"
+									class="block min-h-(--row-double) w-full px-(--pad) py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring
+									       focus-visible:outline-none focus-visible:ring-inset {worn ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}"
 									aria-pressed={worn}
 									onclick={choose}
 								>
-									<span class="block truncate" title={item.label}>{item.label}</span>
-									<span class="block truncate font-mono text-xs text-muted-foreground" title={item.record}>{item.record}</span>
+									<span class="block truncate">{item.label}</span>
+									<span class="block truncate font-mono text-xs text-muted-foreground" data-tip={item.record}>{item.record}</span>
 								</button>
 							{/snippet}
 						</Picker>
@@ -301,12 +301,12 @@
 
 	{#snippet view()}
 		<div bind:this={box} class="h-full">
-			<Viewport source={tauriSource()} bind:cell axisLock={lock} busy={drawing.busy} class="rounded-lg border bg-[#1c2632]" />
+			<Viewport source={tauriSource()} bind:cell axisLock={lock} busy={drawing.busy} class="rounded-lg border border-border bg-[#1c2632]" />
 		</div>
 		{#if picked || over}
 			<!-- Selectable: a pick for an app is told by its name. -->
 			<dl
-				class="absolute top-3 left-3 grid max-w-[calc(100%-1.5rem)] gap-1 rounded-md border bg-card/90 px-3 py-2 text-sm break-words
+				class="absolute top-3 left-3 grid max-w-[calc(100%-1.5rem)] gap-1 rounded-md border border-border bg-card px-3 py-2 text-sm break-words
 				       select-text"
 			>
 				<div>
@@ -327,6 +327,7 @@
 		<TurnControls bind:lock />
 		<Section title="Scene">
 			<Segmented
+				label="Scene"
 				options={[{ value: '', label: 'Inventory' }, ...STAGES.map((s) => ({ value: s.name, label: s.name }))]}
 				value={stageName.value}
 				onchange={(v) => (stageName.value = v)}
@@ -335,6 +336,7 @@
 		{#if figure.who === 'character'}
 			<Section title="Looks">
 				<Segmented
+					label="Looks"
 					options={[
 						{ value: 'viewer', label: 'At me' },
 						{ value: 'ahead', label: 'Ahead' }

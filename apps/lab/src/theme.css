@@ -1,63 +1,240 @@
 /*
- * The theme. Seeded once from the template's `warm` seed and never
- * touched again — copier will not overwrite this file. Edit freely, or paste a
- * whole theme from https://tweakcn.com over the two blocks below.
+ * Generated. Change a colour by running this again:
  *
- * The token *names* are the contract — app.css maps them into Tailwind via
- * `@theme inline`, and @veelume/ui styles against exactly this set. Values are
- * yours.
- */
-
-/*
- * The kit's stylesheet: it carries its own `@source` (so Tailwind scans the
- * kit's classes) and maps the tokens the shadcn convention lacks. Imported
- * here rather than from app.css because app.css is template-managed.
+ *   pnpm veelume-theme --accent "#da7e07" --accent-dark "#f19b37" --neutral 65,0.01 > src/theme.css
  */
 @import '@veelume/ui/styles.css';
 
-/* warm — warm charcoal + amber accent (starlume / Hearth). */
-:root {
-	--background: oklch(0.985 0.004 85);
-	--foreground: oklch(0.22 0.012 60);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.22 0.012 60);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.22 0.012 60);
-	--primary: oklch(0.68 0.155 62);
-	--primary-foreground: oklch(0.19 0.012 60);
-	--secondary: oklch(0.955 0.008 80);
-	--secondary-foreground: oklch(0.28 0.014 60);
-	--muted: oklch(0.955 0.008 80);
-	--muted-foreground: oklch(0.53 0.014 65);
-	--accent: oklch(0.93 0.024 75);
-	--accent-foreground: oklch(0.28 0.02 60);
-	--destructive: oklch(0.577 0.245 27.325);
-	--destructive-foreground: oklch(0.985 0 0);
-	--border: oklch(0.9 0.01 75);
-	--input: oklch(0.9 0.01 75);
-	--ring: oklch(0.68 0.155 62);
-	--radius: 0.5rem;
+:root,
+.light {
+	color-scheme: light;
+	--radius: 8px;
+	--sunk: #eae5e1;
+	--background: #f3efec;
+	--foreground: #181513;
+	--layer: #faf7f5;
+	--card: #ffffff;
+	--card-foreground: #181513;
+	--popover: #ffffff;
+	--popover-foreground: #181513;
+	--primary: #da7e07;
+	--primary-foreground: #241104;
+	--primary-text: #a34f00;
+	--secondary: rgb(24 21 19 / 0.060);
+	--secondary-hover: rgb(24 21 19 / 0.100);
+	--secondary-foreground: #181513;
+	--muted: #ebe7e3;
+	--muted-foreground: #625b56;
+	--faint: #6d6661;
+	--accent: #ffdfc4;
+	--accent-foreground: #181513;
+	--border: #d7d3cf;
+	--outline: #918984;
+	--field: #ffffff;
+	--input: #918984;
+	--ring: #cc6900;
+	--success: #00986c;
+	--success-foreground: #0c1f17;
+	--success-tint: #d2eee0;
+	--success-text: #00714d;
+	--warning: #f9ad26;
+	--warning-foreground: #25170d;
+	--warning-tint: #f4e3cd;
+	--warning-text: #934400;
+	--destructive: #b24037;
+	--destructive-foreground: #ffffff;
+	--destructive-tint: #fdded9;
+	--destructive-text: #a13029;
+	--info: #007bc5;
+	--info-foreground: #ffffff;
+	--info-tint: #d4e9fd;
+	--info-text: #0062a2;
 }
 
 .dark {
-	--background: oklch(0.18 0.008 60);
-	--foreground: oklch(0.95 0.008 80);
-	--card: oklch(0.23 0.01 60);
-	--card-foreground: oklch(0.95 0.008 80);
-	--popover: oklch(0.23 0.01 60);
-	--popover-foreground: oklch(0.95 0.008 80);
-	--primary: oklch(0.76 0.15 65);
-	--primary-foreground: oklch(0.19 0.012 60);
-	--secondary: oklch(0.28 0.012 60);
-	--secondary-foreground: oklch(0.95 0.008 80);
-	--muted: oklch(0.28 0.012 60);
-	--muted-foreground: oklch(0.71 0.014 70);
-	--accent: oklch(0.32 0.028 65);
-	--accent-foreground: oklch(0.95 0.008 80);
-	--destructive: oklch(0.704 0.191 22.216);
-	--destructive-foreground: oklch(0.985 0 0);
-	--border: oklch(1 0 0 / 12%);
-	--input: oklch(1 0 0 / 16%);
-	--ring: oklch(0.76 0.15 65);
-	--radius: 0.5rem;
+	color-scheme: dark;
+	--radius: 8px;
+	--sunk: #100b08;
+	--background: #16120e;
+	--foreground: #f1eeea;
+	--layer: #1e1815;
+	--card: #26201c;
+	--card-foreground: #f1eeea;
+	--popover: #2f2924;
+	--popover-foreground: #f1eeea;
+	--primary: #f19b37;
+	--primary-foreground: #241104;
+	--primary-text: #ffac50;
+	--secondary: rgb(241 238 234 / 0.070);
+	--secondary-hover: rgb(241 238 234 / 0.110);
+	--secondary-foreground: #f1eeea;
+	--muted: #332c28;
+	--muted-foreground: #c8c1bb;
+	--faint: #a79f99;
+	--accent: #582e0e;
+	--accent-foreground: #f1eeea;
+	--border: #37312e;
+	--outline: #837c77;
+	--field: rgb(241 238 234 / 0.070);
+	--input: #37312e;
+	--ring: #f39a3a;
+	--success: #3fbe90;
+	--success-foreground: #0c1f17;
+	--success-tint: #0e3929;
+	--success-text: #5ed8a9;
+	--warning: #f5ae39;
+	--warning-foreground: #25170d;
+	--warning-tint: #452813;
+	--warning-text: #eeb154;
+	--destructive: #cd695d;
+	--destructive-foreground: #271513;
+	--destructive-tint: #482520;
+	--destructive-text: #ff9e91;
+	--info: #56acf0;
+	--info-foreground: #0e1c28;
+	--info-tint: #16334a;
+	--info-text: #7cc5ff;
+}
+
+:root[data-contrast='more']:not(.dark),
+.light[data-contrast='more'],
+:root[data-contrast='more'] .light {
+	--foreground: #070504;
+	--card-foreground: #070504;
+	--popover-foreground: #070504;
+	--primary: #934100;
+	--primary-foreground: #ffffff;
+	--primary-text: #7a3600;
+	--secondary: rgb(7 5 4 / 0.060);
+	--secondary-hover: rgb(7 5 4 / 0.100);
+	--secondary-foreground: #070504;
+	--muted-foreground: #38312d;
+	--faint: #514945;
+	--accent-foreground: #070504;
+	--border: #8a827e;
+	--outline: #6d6661;
+	--input: #6d6661;
+	--ring: #a45000;
+	--success: #007d59;
+	--success-foreground: #ffffff;
+	--success-text: #00563a;
+	--warning-text: #793800;
+	--destructive: #8d1b17;
+	--destructive-text: #8f1e19;
+	--info: #0071b7;
+	--info-text: #004d82;
+}
+
+:root[data-status='blue-orange']:not(.dark),
+.light[data-status='blue-orange'],
+:root[data-status='blue-orange'] .light {
+	--success: #007bc5;
+	--success-foreground: #ffffff;
+	--success-tint: #d4e9fd;
+	--success-text: #0062a2;
+	--destructive: #b0451a;
+	--destructive-tint: #fcdfd5;
+	--destructive-text: #9f3501;
+	--info: #643b9a;
+	--info-tint: #e9e1fb;
+	--info-text: #6c44a4;
+}
+
+:root[data-contrast='more'][data-status='blue-orange']:not(.dark),
+.light[data-contrast='more'][data-status='blue-orange'],
+:root[data-contrast='more'][data-status='blue-orange'] .light {
+	--foreground: #070504;
+	--card-foreground: #070504;
+	--popover-foreground: #070504;
+	--primary: #934100;
+	--primary-foreground: #ffffff;
+	--primary-text: #7a3600;
+	--secondary: rgb(7 5 4 / 0.060);
+	--secondary-hover: rgb(7 5 4 / 0.100);
+	--secondary-foreground: #070504;
+	--muted-foreground: #38312d;
+	--faint: #514945;
+	--accent-foreground: #070504;
+	--border: #8a827e;
+	--outline: #6d6661;
+	--input: #6d6661;
+	--ring: #a45000;
+	--success: #0071b7;
+	--success-foreground: #ffffff;
+	--success-tint: #d4e9fd;
+	--success-text: #004d82;
+	--warning-text: #793800;
+	--destructive: #882600;
+	--destructive-tint: #fcdfd5;
+	--destructive-text: #892800;
+	--info: #502684;
+	--info-tint: #e9e1fb;
+	--info-text: #5d3492;
+}
+
+.dark[data-contrast='more'],
+:root[data-contrast='more'] .dark {
+	--foreground: #fffbf8;
+	--card-foreground: #fffbf8;
+	--popover-foreground: #fffbf8;
+	--primary-text: #ffbd7b;
+	--secondary: rgb(255 251 248 / 0.070);
+	--secondary-hover: rgb(255 251 248 / 0.110);
+	--secondary-foreground: #fffbf8;
+	--muted-foreground: #e9e2db;
+	--faint: #d0c9c2;
+	--accent-foreground: #fffbf8;
+	--border: #79716c;
+	--outline: #968f89;
+	--field: rgb(255 251 248 / 0.070);
+	--input: #968f89;
+	--success: #73ecbc;
+	--destructive: #f0877a;
+	--destructive-text: #ffa396;
+}
+
+.dark[data-status='blue-orange'],
+:root[data-status='blue-orange'] .dark {
+	--success: #56acf0;
+	--success-foreground: #0e1c28;
+	--success-tint: #16334a;
+	--success-text: #7cc5ff;
+	--destructive: #cc6c4a;
+	--destructive-foreground: #271610;
+	--destructive-tint: #48261a;
+	--destructive-text: #ffa281;
+	--info: #9272c8;
+	--info-foreground: #1d1727;
+	--info-tint: #352a48;
+	--info-text: #caabff;
+}
+
+.dark[data-contrast='more'][data-status='blue-orange'],
+:root[data-contrast='more'][data-status='blue-orange'] .dark {
+	--foreground: #fffbf8;
+	--card-foreground: #fffbf8;
+	--popover-foreground: #fffbf8;
+	--primary-text: #ffbd7b;
+	--secondary: rgb(255 251 248 / 0.070);
+	--secondary-hover: rgb(255 251 248 / 0.110);
+	--secondary-foreground: #fffbf8;
+	--muted-foreground: #e9e2db;
+	--faint: #d0c9c2;
+	--accent-foreground: #fffbf8;
+	--border: #79716c;
+	--outline: #968f89;
+	--field: rgb(255 251 248 / 0.070);
+	--input: #968f89;
+	--success: #a4d7ff;
+	--success-foreground: #0e1c28;
+	--success-tint: #16334a;
+	--success-text: #7cc5ff;
+	--destructive: #ed8b68;
+	--destructive-foreground: #271610;
+	--destructive-tint: #48261a;
+	--destructive-text: #ffa688;
+	--info: #9878ce;
+	--info-foreground: #1d1727;
+	--info-tint: #352a48;
+	--info-text: #ccaeff;
 }

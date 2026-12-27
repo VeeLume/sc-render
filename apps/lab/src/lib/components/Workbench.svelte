@@ -5,7 +5,7 @@
 	 * that ends in the render log.
 	 */
 	import type { Snippet } from 'svelte';
-	import { Surface } from '@veelume/ui';
+	import { Notice, Surface } from '@veelume/ui';
 	import type { Drawing } from '$lib/drawing.svelte';
 	import { storedFlag, storedWidth } from '$lib/stored.svelte';
 	import RenderLog from './RenderLog.svelte';
@@ -31,6 +31,7 @@
 		view: Snippet;
 		/** Under the view. */
 		below?: Snippet;
+		/** `Section`s, which bring their own inset. */
 		pane: Snippet;
 	} = $props();
 
@@ -42,6 +43,7 @@
 
 <Surface.Supporting
 	{title}
+	flush
 	open={paneOpen.value}
 	onopen={(next) => (paneOpen.value = next)}
 	width={paneWidth.value}
@@ -54,13 +56,9 @@
 				<div class="relative min-h-0 flex-1">
 					{@render view()}
 					{#if message}
-						<p
-							role="status"
-							class="pointer-events-none absolute inset-x-3 bottom-3 rounded-md border bg-card/90 px-3 py-2 text-sm break-words
-							       whitespace-pre-line {drawing.error ? 'text-destructive' : ''}"
-						>
-							{message}
-						</p>
+						<div class="pointer-events-none absolute inset-x-3 bottom-3 rounded-md bg-card">
+							<Notice tone={drawing.error ? 'destructive' : 'info'} class="whitespace-pre-line">{message}</Notice>
+						</div>
 					{/if}
 				</div>
 				{@render below?.()}
@@ -68,7 +66,7 @@
 		</div>
 	{/snippet}
 	{#snippet pane()}
-		<div class="flex min-h-full min-w-0 flex-col gap-5 text-sm">
+		<div class="flex min-h-full min-w-0 flex-col text-sm">
 			{@render pane()}
 			<RenderLog lines={drawing.log} />
 		</div>

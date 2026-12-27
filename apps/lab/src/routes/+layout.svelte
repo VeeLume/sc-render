@@ -2,7 +2,6 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { Shell, setKitContext } from '@veelume/ui';
-	import { Settings } from 'lucide-svelte';
 	import { nav } from '$lib/nav.svelte';
 	import { appearance } from '$lib/stores/appearance.svelte';
 
@@ -22,7 +21,7 @@
 <Shell.Root groups={nav.groups}>
 	<Shell.Rail>
 		{#snippet footer()}
-			<Shell.SettingsFooter icon={Settings} />
+			<Shell.SettingsFooter />
 		{/snippet}
 	</Shell.Rail>
 	<Shell.Content>

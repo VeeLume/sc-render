@@ -16,10 +16,10 @@
 
 <Settings.Page title="Appearance">
 	<Settings.Section>
-		<Settings.Row label="Theme" hint="'System' follows the device's setting.">
+		<Settings.Row label="Theme" hint="System follows this device.">
 			<Segmented options={themes} value={appearance.theme} onchange={(v) => appearance.setTheme(v as Theme)} />
 		</Settings.Row>
-		<Settings.Row label="Density" hint="'Comfortable' is larger and finger-friendly; 'Compact' shows more at once.">
+		<Settings.Row label="Density" hint="Compact shows more at once.">
 			<Segmented
 				options={densities}
 				value={appearance.density}
@@ -27,4 +27,5 @@
 			/>
 		</Settings.Row>
 	</Settings.Section>
+	<Settings.Accessibility />
 </Settings.Page>
