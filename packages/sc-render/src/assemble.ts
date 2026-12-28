@@ -41,14 +41,15 @@ type Loading = Map<ScenePart['pieces'][number], Promise<LoadedPiece>>;
 export async function buildScene(lib: Library, root: ScenePart, log: string[]): Promise<THREE.Group> {
 	const rig = new CharacterRig(lib, root);
 	await rig.init(false);
-	return assemble(lib, root, log, rig, new Map());
+	return assemble(lib, root, log, rig, new Map(), true);
 }
 
 /**
  * An item with everything attached to it, on a character's bones. All its
- * files are asked for at once; the building then goes in order.
+ * files are asked for at once; the building then goes in order. `ship`: the
+ * root is a hull.
  */
-export function assemble(lib: Library, root: ScenePart, log: string[], character: CharacterRig, looks: Looks): Promise<THREE.Group> {
+export function assemble(lib: Library, root: ScenePart, log: string[], character: CharacterRig, looks: Looks, ship = false): Promise<THREE.Group> {
 	const loading: Loading = new Map();
 	// A model used many times crosses the bridge once.
 	const models = new Map<string, ReturnType<Library['model']>>();
@@ -67,7 +68,7 @@ export function assemble(lib: Library, root: ScenePart, log: string[], character
 		for (const at of item.attachments) walk(at.part);
 	};
 	walk(root);
-	return buildItem(lib, root, log, 0, character, looks, loading);
+	return buildItem(lib, root, log, 0, character, looks, loading, undefined, ship);
 }
 
 async function loadPiece(
@@ -150,7 +151,8 @@ async function buildItem(
 	looks: Looks,
 	loading: Loading,
 	/** The face of the head this hangs on. */
-	face?: Face
+	face?: Face,
+	hull = false
 ): Promise<THREE.Group> {
 	const pad = '  '.repeat(depth);
 	log.push(`${pad}${item.record}`);
@@ -209,6 +211,9 @@ async function buildItem(
 			group.traverse((o) => {
 				if (!anchor && !(o as THREE.Mesh).isMesh && o.name.toLowerCase() === name) anchor = o;
 			});
+			// Some ports of a ship name a node its hull does not have; their
+			// offset is from the ship's origin.
+			if (hull) anchor ??= group;
 		}
 		if (!anchor) {
 			log.push(`${pad}  ${at.part.record}: no bone or node ${at.bone}`);

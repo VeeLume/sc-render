@@ -62,7 +62,8 @@ Nothing here may ship game data: every asset is read from the local install at r
 - **Bumping holotable**: the `sc-*` workspace dependencies in the root `Cargo.toml` move
   together, to the tag the consuming app pins (`Scene` crosses the crate boundary, and two
   holotable versions make it two types). Compare `scene_probe` output (lab-catalog example)
-  before and after.
+  before and after. Some ports of a ship name a node its hull does not have; both the holo and
+  `buildScene` then place the part from the ship's origin, as holotable asks.
 - **A view draws on demand.** No animation loop: a frame comes from orbit, resize or a setter,
   and from the holo only while parts are swapping in or fading. The exceptions are
   `Cell.play` and a head still turning to the viewer (it stops once it has arrived), and only
@@ -197,7 +198,7 @@ For a picture of one's own start with `find`: it prints, by the sheet's numbers,
 gets the mannequin's grey one.
 Answers of the catalog are kept until the game or `lab-serve` changes, and the catalog itself
 (`Catalog::load_kept`, 2 s to read) until the game, `lab-catalog/src` or `Cargo.lock` does; the first
-run after that takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
+run after that takes several seconds longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
 buffers, `window_shown` or the mouse: those still need `just dev`; its Checks page covers the
 commands and the buffers.
 

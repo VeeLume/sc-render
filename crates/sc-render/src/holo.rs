@@ -641,6 +641,9 @@ impl Placer<'_> {
                     .iter()
                     .find(|(n, _)| *n == name)
                     .map(|(_, m)| multiply(&world, m))
+                    // Some ports of a ship name a node its hull does not have;
+                    // their offset is from the ship's origin.
+                    .or_else(|| path.is_empty().then_some(world))
             };
             let Some(anchor) = anchor else {
                 self.notes
@@ -1287,6 +1290,7 @@ fn triangle_normal(mut points: impl Iterator<Item = [f32; 3]>) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SceneAttachment;
     use sc_extract::Submesh;
 
     fn instance(positions: Vec<[f32; 3]>, indices: Vec<u32>, at: Affine) -> Instance {
@@ -1450,6 +1454,47 @@ mod tests {
             u16::from_le_bytes([buffer[at], buffer[at + 1]])
         };
         assert_eq!((0..6).map(index).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_node_the_hull_lacks_is_the_ships_origin_and_no_other_parts() {
+        let part = |attachments| ScenePart {
+            record: String::new(),
+            guid: String::new(),
+            pieces: vec![ScenePiece {
+                geometry: "a".to_string(),
+                material: None,
+            }],
+            skeleton: None,
+            attachments,
+            palette: None,
+            palette_decal: None,
+            hidden_zones: Vec::new(),
+        };
+        let on_nothing = |part| SceneAttachment {
+            bone: "nowhere".to_string(),
+            offset_position: [1.0, 2.0, 3.0],
+            offset_rotation: [0.0, 0.0, 0.0, 1.0],
+            item_helper: None,
+            port: Some("relay".to_string()),
+            part,
+        };
+        let ship = part(vec![on_nothing(part(vec![on_nothing(part(Vec::new()))]))]);
+        let mut notes = Vec::new();
+        let mut placer = Placer {
+            meshes: &HashMap::new(),
+            skeletons: &HashMap::new(),
+            skins: &[],
+            geometries: &HashMap::from([("a".to_string(), 0)]),
+            parts: Vec::new(),
+            notes: &mut notes,
+        };
+        placer.place(&ship, IDENTITY, "");
+        let parts = placer.parts;
+        assert_eq!(parts.len(), 2, "the hull and the relay on it");
+        let at = parts[1].at;
+        assert_eq!([at[3], at[7], at[11]], [1.0, 2.0, 3.0]);
+        assert_eq!(notes.len(), 1, "what hangs on the relay is left out");
     }
 
     #[test]

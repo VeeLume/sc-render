@@ -132,9 +132,9 @@ pub struct InventoryNode {
 
 impl Catalog {
     /// [`load`](Self::load), or what an earlier call built from the same
-    /// `archive` with the same code and kept in `folder`: parsing the DataCore
-    /// takes most of a minute, reading it back a second or two. What is kept is
-    /// the game's data, so `folder` must stay on this machine.
+    /// `archive` with the same code and kept in `folder`: building it
+    /// takes 8 seconds in an optimised build, reading it back one or two. What
+    /// is kept is the game's data, so `folder` must stay on this machine.
     pub fn load_kept(assets: &Assets, archive: &Path, folder: &Path) -> Result<Self> {
         let mut h = DefaultHasher::new();
         archive.hash(&mut h);
