@@ -10,10 +10,11 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lab_catalog::{Body, Catalog, ChildSpec};
 use lab_clips::{Desk, Format};
@@ -299,6 +300,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::thread::spawn(|| {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
         std::process::exit(0);
+    });
+    // tiny_http counts its idle threads late: of two connections that come at
+    // once, one can be queued with no thread left for it, and the page waits for
+    // its answer for good. The next connection gets the queue going again.
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = TcpStream::connect(("127.0.0.1", port));
+        }
     });
     std::thread::scope(|threads| {
         for _ in 0..WORKERS {
