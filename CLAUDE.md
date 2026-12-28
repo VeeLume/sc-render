@@ -118,6 +118,14 @@ Nothing here may ship game data: every asset is read from the local install at r
   `RightWeaponBone`, where the game's grips fit) and `caption`. Start from the game's clip that comes
   nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. These
   expressions are fits by hand, for what no face animation of the game's does. Examples: `cases/poses.json`.
+- **Whether a pose is right** is measured, not only looked at. `just render views` draws a figure's case from
+  all sides and close up (face, hands, feet), looking everywhere at the case's own viewer. Lines with `>`
+  say what the picture hides: a hand that does not get to its `to`; a joint bent further than the game's
+  animations do (`checks/joints.ts`); and for each pair in `touch` how far apart it is, or how deep in, with
+  the move that makes it touch (`checks/touch.ts`; triangles as drawn, without hair and glass). Add that move
+  to the `to` and measure again. `close` frames a part. The table of joints (`joint-fit.ts`) is generated:
+  `cargo run --release -p lab-catalog --example joint_fit -- apps/lab/src/lib/checks/joint-fit.ts`.
+  Show a new pose plain first, stage and lamps once the body is right.
 - **Bones between the joints** (`muscles.ts`): `…_def` (muscles) and `…_Start_sIk1` (twist at wrist,
   ankle, shoulder and hip) carry the skin, and only the game's clips move them: no file has a rule. After
   `body` they go along with what it changed; one it moved itself, or whose joints stayed, is left alone.
@@ -202,6 +210,7 @@ just render check                                 # made-up spheres, no game nee
 just render run figures --against HEAD            # cases/figures.json, this tree beside the last commit
 just render shot '{"figure":"character","stage":"Dark bay","size":[1280,720]}' target/a.png
 just render clip '{"figure":"character","clip":{"steps":[{"clip":"idle","length":2}]}}' target/a.webp
+just render views '{"figure":"mannequin","pose":{"right":{"to":[0.2,0.4,1.4]}},"touch":[["right hand","head"]]}' target/a.png
 just render find "facepalm, medpen inject, mug"    # a sheet of animations and items with these words
 just render script some.mjs                       # a script of your own against the page
 ```

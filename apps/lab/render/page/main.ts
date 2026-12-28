@@ -36,6 +36,7 @@ function graphics(): string {
 const lab = {
 	shot: artist.shot.bind(artist),
 	clip: (k: Parameters<Artist['clip']>[0]) => artist.clip(k, encoder),
+	views: artist.views.bind(artist),
 	find: artist.find.bind(artist),
 	nameOf,
 	diff,

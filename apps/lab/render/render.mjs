@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import { Browser } from './browser.mjs';
 
 const USAGE = `render.mjs shot '<case>' <out.png>        one picture; the case as JSON, see "Case" in src/lib/checks/draw.ts
+render.mjs views '<case>' <out.png>       a figure's case from all sides and close up; also '<cases>' <folder>, one for each
 render.mjs clip '<case>' <out.webp>      a figure's animations as a file; the case has a "clip"
 render.mjs run <cases> [<folder>]        every case of cases/<cases>.json or of a file
 render.mjs check [<folder>]              made-up spheres, one per kind of material: no game needed
@@ -124,11 +125,11 @@ async function serve() {
 }
 
 /** Draw every case; one that breaks does not take the others with it. */
-async function draw(page, cases) {
+async function draw(page, cases, how = 'shot') {
 	const shots = [];
 	for (const k of cases) {
 		const from = page.logs.length;
-		const shot = await page.run((k) => lab.shot(k), k).catch((e) => ({ errors: [e.message.split('\n')[0]] }));
+		const shot = await page.run((k, how) => lab[how](k), k, how).catch((e) => ({ errors: [e.message.split('\n')[0]] }));
 		for (const l of page.logs.slice(from)) if (l.type === 'error') shot.errors.push(l.text.slice(0, 600));
 		shots.push(shot);
 	}
@@ -139,6 +140,17 @@ function describe({ skipped, size, ms, stats, frame, errors }) {
 	if (skipped) return `skipped: ${skipped}`;
 	const cost = stats && `${size.join('x')}, ${ms} ms, ${stats.draws} draws, ${(stats.triangles / 1e6).toFixed(2)} M triangles, exposure ${stats.exposure.toFixed(3)}`;
 	return [cost, frame && `frame ${frame.median} ms, ${frame.worst} at worst`, ...errors.map((e) => `ERROR ${e}`)].filter(Boolean).join(', ');
+}
+
+/** What a picture does not show of its pose. */
+function tell({ notes = [] }) {
+	for (const n of notes) console.log(`  > ${n}`);
+}
+
+/** The cases of a file, or of one in `cases` by its name. */
+function casesOf(name) {
+	const file = existsSync(name) ? name : join(HERE, 'cases', `${name}.json`);
+	return JSON.parse(readFileSync(file, 'utf8'));
 }
 
 const bytes = (png) => Buffer.from(png, 'base64');
@@ -175,6 +187,7 @@ async function runCases(browser, page, address, cases, folder) {
 		}
 		if (bad) failed++;
 		console.log([names[i].padEnd(42), describe(shot), verdict].filter(Boolean).join('  '));
+		tell(shot);
 	}
 	if (cells.length) writeFileSync(join(folder, 'sheet.png'), bytes(await page.run((c, n) => lab.sheet(c, n), cells, against ? 3 : 5)));
 	writeFileSync(join(folder, 'results.json'), JSON.stringify(shots.map(({ png, ...s }, i) => ({ name: names[i], ...s })), null, '\t'));
@@ -184,7 +197,7 @@ async function runCases(browser, page, address, cases, folder) {
 }
 
 async function main() {
-	const known = { shot: 2, clip: 2, run: 1, check: 0, find: 1, script: 1 };
+	const known = { shot: 2, views: 2, clip: 2, run: 1, check: 0, find: 1, script: 1 };
 	if (!(verb in known) || rest.length < known[verb]) {
 		console.log(USAGE);
 		process.exitCode = 2;
@@ -208,12 +221,25 @@ async function main() {
 		} else if (verb === 'shot') {
 			const [shot] = await draw(page, [JSON.parse(rest[0])]);
 			console.log(describe(shot));
+			tell(shot);
 			for (const l of shot.log ?? []) console.log(`  ${l}`);
 			if (shot.png) {
 				mkdirSync(dirname(resolve(rest[1])), { recursive: true });
 				writeFileSync(rest[1], bytes(shot.png));
 			}
 			if (!shot.png || shot.errors.length) process.exitCode = 1;
+		} else if (verb === 'views') {
+			const one = rest[0].trim().startsWith('{');
+			const cases = one ? [JSON.parse(rest[0])] : casesOf(rest[0]).filter((k) => k.figure);
+			const names = await page.run((cases) => cases.map(lab.nameOf), cases);
+			for (const [i, shot] of (await draw(page, cases, 'views')).entries()) {
+				console.log([one ? '' : names[i].padEnd(42), describe(shot)].filter(Boolean).join('  '));
+				tell(shot);
+				const out = resolve(one ? rest[1] : join(rest[1], `${names[i]}.png`));
+				mkdirSync(dirname(out), { recursive: true });
+				if (shot.png) writeFileSync(out, bytes(shot.png));
+				if (!shot.png || shot.errors.length) process.exitCode = 1;
+			}
 		} else if (verb === 'clip') {
 			const { file, log, ...made } = await page.run((k) => lab.clip(k), JSON.parse(rest[0]));
 			mkdirSync(dirname(resolve(rest[1])), { recursive: true });
@@ -239,8 +265,7 @@ async function main() {
 			const cases = (await page.run(() => lab.spheres)).map((sphere) => ({ sphere, size: [400, 400] }));
 			await runCases(browser, page, address, cases, resolve(rest[0] ?? join(WORK, 'check')));
 		} else {
-			const file = existsSync(rest[0]) ? rest[0] : join(HERE, 'cases', `${rest[0]}.json`);
-			await runCases(browser, page, address, JSON.parse(readFileSync(file, 'utf8')), resolve(rest[1] ?? join(WORK, basename(file, '.json'))));
+			await runCases(browser, page, address, casesOf(rest[0]), resolve(rest[1] ?? join(WORK, basename(rest[0], '.json'))));
 		}
 	} finally {
 		await browser.close();

@@ -27,7 +27,8 @@ Nothing else has to be installed: every encoder is built with the lab or part of
 - **Ships**: a ship with its loadout and interior; the Damage tab shoots at it.
 - **Checks**: the cases of `render/cases` drawn in WebView2 and laid beside the pictures kept from
   before. Without a window: `just render`, which also finds
-  animations and items to choose from (`just render find`).
+  animations and items to choose from (`just render find`) and draws a pose from all sides, with what
+  is wrong with it in numbers (`just render views`).
 
 ## Layout
 

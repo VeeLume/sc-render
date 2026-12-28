@@ -119,8 +119,8 @@ function expression(f: Face, rest: Rest): Map<string, THREE.Matrix4> {
 	return moves;
 }
 
-/** What `Cell.adjust` takes, for `pose`; a bone it names and the figure lacks is an error. */
-export function poseEdit(pose: Pose, face: Rest = new Map()): PoseEdit {
+/** What `Cell.adjust` takes, for `pose`; a bone it names and the figure lacks is an error. What it cannot do goes to `notes`. */
+export function poseEdit(pose: Pose, face: Rest = new Map(), notes = new Set<string>()): PoseEdit {
 	const added = pose.face && expression(pose.face, face);
 	const body: PoseEdit['body'] = (bones, parents) => {
 		const children = new Map<string, string[]>();
@@ -156,14 +156,25 @@ export function poseEdit(pose: Pose, face: Rest = new Map()): PoseEdit {
 				const [upper, lower] = [root.distanceTo(at(elbow)), at(elbow).distanceTo(at(hand))];
 				const way = target.clone().sub(root);
 				const far = THREE.MathUtils.clamp(way.length(), Math.abs(upper - lower) + 0.01, upper + lower - 0.002);
+				const off = Math.abs(way.length() - far);
+				if (off > 0.005) notes.add(`${side} hand: ${(off * 100).toFixed(1)} cm short of its "to", the arm is ${way.length() > far ? 'not that long' : 'not that short'}`);
 				way.normalize();
 				// The elbow goes to the hinted side of the line to the hand.
 				const hint = r.elbow ? v(r.elbow) : at(elbow).sub(root);
-				const side = hint.projectOnPlane(way).normalize();
+				const out = hint.projectOnPlane(way).normalize();
 				const along = (upper * upper - lower * lower + far * far) / (2 * far);
-				const bend = root.clone().addScaledVector(way, along).addScaledVector(side, Math.sqrt(Math.max(0, upper * upper - along * along)));
+				const bend = root.clone().addScaledVector(way, along).addScaledVector(out, Math.sqrt(Math.max(0, upper * upper - along * along)));
+				/** What the elbow bends about; nothing to go by in a straight arm. */
+				const hinge = (end: THREE.Vector3) => at(elbow).sub(root).normalize().cross(end.clone().sub(at(elbow)).normalize());
 				turn(shoulder, between(at(elbow).sub(root), bend.sub(root)));
-				turn(elbow, between(at(hand).sub(at(elbow)), root.clone().addScaledVector(way, far).sub(at(elbow))));
+				const end = root.clone().addScaledVector(way, far);
+				// The upper arm rolls until the elbow, which bends one way only, bends towards the hand's place.
+				const [is, wanted] = [hinge(at(hand)), hinge(end)];
+				if (is.length() > 0.05 && wanted.length() > 0.05) {
+					const along = at(elbow).sub(root).normalize();
+					turn(shoulder, new THREE.Quaternion().setFromAxisAngle(along, Math.atan2(along.dot(is.clone().cross(wanted)), is.dot(wanted))));
+				}
+				turn(elbow, between(at(hand).sub(at(elbow)), end.sub(at(elbow))));
 			}
 			/** The hand's own axes now: along the fingers, and out of the palm. */
 			const axes = () => {

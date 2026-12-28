@@ -9,9 +9,11 @@ import { INVENTORY_LIGHT } from '../light';
 import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
 import { FORMATS, TARGETS, type ClipFormat } from '../clips/targets';
 import { clipName, find, movesBody } from './find';
-import { base64, sheet } from './pictures';
+import { base64, sheet, stack } from './pictures';
+import { overbent } from './joints';
 import { poseEdit, type Pose, type Rest } from './pose';
 import { sphere } from './spheres';
+import { boneOf, boundsOf, middleOf, touches } from './touch';
 
 /** What to draw: an item, a figure or a ship, and how. */
 export interface Case {
@@ -46,18 +48,22 @@ export interface Case {
 	time?: number;
 	/** The game's face animation for a character: a `_face.caf`, or `true` for the one that goes with `motion`. */
 	face?: string | true;
-	/** `false`: a character looks ahead, not at the viewer. */
-	look?: boolean;
+	/** `false`: a character looks ahead, not at the viewer; or at a point in its own space. */
+	look?: boolean | [number, number, number];
 	/** The figure's motion or stand, changed: arms, fingers, face, any bone. */
 	pose?: Pose;
 	/** Items on the figure's bones, in its hands above all. */
 	hold?: Held[];
+	/** Say how far these are apart: parts of the figure ("right hand", "left index", "head" ..., or a bone), items of `hold`, "floor". */
+	touch?: [string, string][];
 	/** Text over the picture, as on a meme; a line break where it has one. */
 	caption?: { top?: string; bottom?: string };
 	/** `Cell.setView`. */
 	turn?: number;
 	zoom?: number;
 	pan?: [number, number];
+	/** Instead of `zoom` and `pan`: a part as in `touch` in the middle, and the metres from top to bottom (0.4). */
+	close?: { on: string; height?: number };
 	/** Through a camera of the stage's own (`Cell.through`). */
 	camera?: sc.StageCamera;
 
@@ -214,7 +220,7 @@ export class Artist {
 		return hit.guid;
 	}
 
-	private async sceneOf(k: Case, shape: number, log: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks; file?: string }> {
+	private async sceneOf(k: Case, shape: number, log: string[], notes: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks; file?: string }> {
 		const body = k.body ?? 'Female';
 		if (k.sphere) return { scene: sphere(k.sphere) };
 		if (k.item) return { scene: await this.host.command('item_scene', { guid: await this.guidOf(k.item), body }) };
@@ -239,15 +245,16 @@ export class Artist {
 			}
 		}
 		const worn = await Promise.all((k.worn ?? []).map((w) => this.guidOf(w)));
-		const { scene } = await this.host.command<TryOn>('try_on', { body, character, worn });
-		await Promise.all((k.hold ?? []).map(async (h) => {
+		const { scene, left_out } = await this.host.command<TryOn>('try_on', { body, character, worn });
+		notes.push(...left_out.map((l) => `not worn: ${l}`));
+		await Promise.all((k.hold ?? []).map(async (h, i) => {
 			const held = await this.host.command<sc.SceneItem>('item_scene', { guid: await this.guidOf(h.item), body });
 			scene.root.attachments.push({
 				bone: h.bone ?? HAND,
 				offset_position: h.at ?? [0, 0, 0],
 				offset_rotation: turned(h.turn ?? [0, 0, 0]),
 				item_helper: h.helper ?? null,
-				port: null,
+				port: `held ${i}`,
 				part: held.root
 			});
 		}));
@@ -273,13 +280,13 @@ export class Artist {
 		return this.host.command('face_motion', { geometry, clip, file: file ?? null });
 	}
 
-	private async showCell(k: Case, log: string[]) {
+	private async showCell(k: Case, log: string[], notes: string[] = []) {
 		this.ship?.dispose();
 		this.ship = null;
 		const [width, height] = k.size ?? [800, 800];
 		const stage = k.stage ? sc.STAGES.find((s) => s.name.toLowerCase().includes(k.stage!.toLowerCase())) : null;
 		if (stage === undefined) throw new Error(`no stage: ${k.stage}`);
-		const { scene, looks, file } = await this.sceneOf(k, width / height, log);
+		const { scene, looks, file } = await this.sceneOf(k, width / height, log, notes);
 		const face = await this.faceMotion(k, scene, file);
 		const view = (this.cell ??= new sc.Cell(this.host.canvas(), this.host.source));
 		view.lookAtViewer(k.look ?? true);
@@ -288,13 +295,24 @@ export class Artist {
 		view.resize(width, height, 1);
 		view.through(k.camera ?? null);
 		log.push(...(await view.setStage(stage)));
-		const edit = k.pose ? poseEdit(k.pose, k.pose.face && (await this.faceOf(scene.root))) : null;
+		const short = new Set<string>();
+		// Measuring takes every bone, which only a pose moves.
+		const pose = k.pose ?? (k.touch && {});
+		const edit = pose ? poseEdit(pose, pose.face && (await this.faceOf(scene.root)), short) : null;
 		// A commit's renderer from before it could (`--against`) does without.
 		if (edit || view.adjust) view.adjust(edit);
 		if (face || view.playFace) view.playFace(face);
 		await view.play(k.motion ?? null, k.over ?? null);
 		log.push(...(await view.show(scene, INVENTORY_LIGHT, false, looks)));
 		view.setView({ turn: k.turn, zoom: k.zoom, pan: k.pan });
+		if (k.close) {
+			const bone = boneOf(k.close.on, view.bones());
+			if (!bone) throw new Error(`close: no part ${k.close.on}`);
+			view.closeUp(middleOf(bone, view.bones()).toArray(), k.close.height ?? 0.4);
+		}
+		notes.push(...short);
+		if (k.pose && view.bones) notes.push(...overbent(view.bones(), scene.root.skeleton ?? ''));
+		if (k.touch) notes.push(...touches(view.figure!, view.bones(), (k.hold ?? []).map((h) => h.item), k.touch));
 		return { view, picture: captioned(k.capture ? view.capture(k.capture) : view.canvas, k.caption) };
 	}
 
@@ -320,9 +338,9 @@ export class Artist {
 	/** The case's picture; `skipped` says what the machine lacks for it. */
 	async shot(k: Case) {
 		const start = performance.now();
-		const log: string[] = [];
+		const [log, notes]: string[][] = [[], []];
 		try {
-			const { view, picture } = await (k.ship ? this.showShip(k, log) : this.showCell(k, log));
+			const { view, picture } = await (k.ship ? this.showShip(k, log) : this.showCell(k, log, notes));
 			const png = base64(picture);
 			return {
 				png,
@@ -331,12 +349,62 @@ export class Artist {
 				stats: view.stats(),
 				frame: k.frames ? time(view, k.frames) : undefined,
 				errors: log.filter((l) => /shader error|not drawn|^face:/.test(l)),
+				/** What to know of the pose: what it does not reach, bends too far or touches. */
+				notes,
 				log
 			};
 		} catch (e) {
 			if (e instanceof Missing) return { skipped: e.message, errors: [] };
 			throw e;
 		}
+	}
+
+	/**
+	 * A figure's case, and the same pose from all sides and close up in the
+	 * inventory's light. It looks everywhere at where the case's viewer is.
+	 */
+	async views(k: Case) {
+		if (!k.figure) throw new Error('only a figure has views');
+		const own = await this.shot(k);
+		if (!own.png) return { ...own, png: undefined };
+		const look = k.look === undefined || k.look === true ? (this.cell!.viewer ?? true) : k.look;
+		const [column, tall] = [320, 500];
+		const plain: Case = { figure: k.figure, body: k.body, worn: k.worn, hold: k.hold, motion: k.motion, over: k.over, time: k.time, face: k.face, pose: k.pose ?? {}, look };
+		const { view } = await this.showCell({ ...plain, size: [column, tall] }, []);
+		const bones = view.bones();
+		const cells: { label: string; png: string }[] = [];
+		/** `from`: where the viewer stands, degrees to the figure's left of its front. */
+		const add = (label: string, from: number, at: THREE.Vector3, height: number) => {
+			view.setView({ turn: -from });
+			view.closeUp(at.toArray(), height);
+			cells.push({ label, png: base64(view.canvas) });
+		};
+		const box = boundsOf(view.figure!);
+		const size = box.getSize(new THREE.Vector3());
+		const whole = 1.1 * Math.max(size.z, (Math.hypot(size.x, size.y) * tall) / column);
+		for (const [label, from] of [['front', 0], ['its left', 90], ['back', 180], ['its right', -90]] as const) add(label, from, box.getCenter(new THREE.Vector3()), whole);
+		view.resize(column, column, 1);
+		const middle = (part: string) => middleOf(boneOf(part, bones)!, bones);
+		const head = bones.get('head')!;
+		const ahead = new THREE.Vector3(0, 1, 0).transformDirection(head.at.clone().multiply(head.bind!.clone().invert()));
+		const facing = THREE.MathUtils.radToDeg(Math.atan2(-ahead.x, ahead.y));
+		add('face', facing, middle('head'), 0.36);
+		add('face, from its left', facing + 60, middle('head'), 0.36);
+		const [left, right] = [middle('left foot'), middle('right foot')];
+		const feet = left.clone().lerp(right, 0.5);
+		const wide = 0.35 + left.distanceTo(right);
+		add('feet', 0, feet, wide);
+		add('feet, from its left', 90, feet, wide);
+		for (const [side, out] of [['left', 90], ['right', -90]] as const) {
+			const hand = middle(`${side} hand`);
+			const front = hand.y > middle('hips').y - 0.05;
+			add(`${side} hand${front ? '' : ', from behind'}`, front ? 0 : 180, hand, 0.32);
+			add(`${side} hand, from its ${side}`, out, hand, 0.32);
+		}
+		return { ...own, png: await stack([
+			{ heading: 'as asked', png: own.png },
+			{ heading: 'all round', png: await sheet(cells, 4, column) }
+		]) };
 	}
 
 	/**

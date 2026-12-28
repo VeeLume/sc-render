@@ -11,7 +11,7 @@ import { Gaze } from './gaze';
 import { Library, type MotionChain, type MotionData, type RenderSource } from './library';
 import { lightBySurroundings } from './materials/patch';
 import { type OpenRenderer, closeRenderer, freeModel, openRenderer } from './renderer';
-import { CharacterRig, type PoseEdit } from './rig';
+import { CharacterRig, type PoseEdit, type PosedBone } from './rig';
 import { type Stage, type StageCamera, StageRoom } from './stage';
 import { type FrameStats, frameStats } from './stats';
 import { studioEnvironment } from './studio';
@@ -83,6 +83,8 @@ const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
 	game: GAME_TONE_MAPPING
 };
 
+type Point = [number, number, number];
+
 export class Cell {
 	readonly renderer: THREE.WebGLRenderer;
 	readonly scene = new THREE.Scene();
@@ -107,8 +109,8 @@ export class Cell {
 	private playing: string | MotionChain | null = null;
 	private over: string | null = null;
 	private motion: MotionData | null = null;
-	/** Whether a character looks at the viewer, and how far it has got with that. */
-	private watching = true;
+	/** Whether a character looks at the viewer, or the point it looks at, and how far it has got with that. */
+	private watching: boolean | Point = true;
 	private gaze = new Gaze();
 	/** What `adjust` asked for. */
 	private edit: PoseEdit | null = null;
@@ -400,9 +402,10 @@ export class Cell {
 	/**
 	 * Whether a character (`SceneItem.look`) looks at the viewer, as in the
 	 * game's character creator: head and eyes follow however the figure is
-	 * turned, until that is over its shoulder. On from the start.
+	 * turned, until that is over its shoulder. On from the start. A point in
+	 * the figure's space is looked at from every side the same.
 	 */
-	lookAtViewer(on: boolean) {
+	lookAtViewer(on: boolean | Point) {
 		if (on === this.watching) return;
 		this.watching = on;
 		this.follow();
@@ -436,9 +439,29 @@ export class Cell {
 		if (!rig || !model) return;
 		if (this.held !== null) step = Infinity;
 		model.updateWorldMatrix(true, false);
-		const viewer = this.watching ? model.worldToLocal((this.outer ?? this.camera).position.clone()) : null;
+		const viewer = Array.isArray(this.watching) ? new THREE.Vector3(...this.watching) : this.watching ? this.viewerFrom(model) : null;
 		const face = this.face && { motion: this.face, seconds: this.time };
 		this.turning = !rig.move(this.motion, this.seconds(), { gaze, viewer, step }, face);
+	}
+
+	private viewerFrom(model: THREE.Object3D): THREE.Vector3 {
+		return model.worldToLocal((this.outer ?? this.camera).position.clone());
+	}
+
+	/** Where the viewer is in the figure's space (metres, +Z up, it faces +Y), as `lookAtViewer` takes it. */
+	get viewer(): Point | null {
+		this.model?.updateWorldMatrix(true, false);
+		return this.model && this.viewerFrom(this.model).toArray();
+	}
+
+	/** The shown item or figure in its own space, to measure on; not to be changed. */
+	get figure(): THREE.Object3D | null {
+		return this.model;
+	}
+
+	/** Where a posed figure's bones are now, by lower-case name; empty for anything else. */
+	bones(): Map<string, PosedBone> {
+		return this.rig?.bones() ?? new Map();
 	}
 
 	/** The viewer or the figure has turned: let the head follow. */
@@ -721,6 +744,19 @@ export class Cell {
 		}
 		if (zoom !== undefined) this.zoom = zoom;
 		if (pan) this.pan.set(...pan);
+		this.applyView();
+	}
+
+	/** Zoom and pan so that a point in the figure's space is in the middle, with `height` metres from top to bottom. */
+	closeUp(at: Point, height: number) {
+		if (!this.model) return;
+		this.model.updateWorldMatrix(true, false);
+		this.camera.updateMatrixWorld();
+		const p = this.model.localToWorld(new THREE.Vector3(...at));
+		const axis = (i: number) => new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, i);
+		const away = this.distance - p.dot(axis(2));
+		this.pan.set(p.dot(axis(0)), p.dot(axis(1)));
+		this.zoom = away / (this.distance * height * this.model.matrixWorld.getMaxScaleOnAxis() * this.fit);
 		this.applyView();
 	}
 

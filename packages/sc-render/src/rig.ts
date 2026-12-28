@@ -25,6 +25,14 @@ export interface PoseEdit {
 	added?: Map<string, THREE.Matrix4>;
 }
 
+/** A bone of a posed figure, in its space. */
+export interface PosedBone {
+	at: THREE.Matrix4;
+	/** Before posing; none for a bone that a worn skin adds. */
+	bind?: THREE.Matrix4;
+	parent: string | null;
+}
+
 const IDENTITY_SCALE = new THREE.Vector3(1, 1, 1);
 
 export const boneMatrix = (b: BoneInfo) =>
@@ -64,6 +72,8 @@ export class CharacterRig {
 	edit: PoseEdit | null = null;
 	/** The meshes of its face, for a face animation. */
 	readonly expression = new Expression();
+	/** The base bones as last moved, where that is not the still pose; a motion without `edit` moves only what something follows. */
+	private moved = new Map<string, THREE.Matrix4>();
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
 	posing = false;
 	/** What the pose did, for the render log. */
@@ -78,6 +88,15 @@ export class CharacterRig {
 			for (const a of p.attachments) walk(a.part);
 		};
 		walk(root);
+	}
+
+	/** Every bone as the last `move` left it. */
+	bones(): Map<string, PosedBone> {
+		const all = new Map<string, PosedBone>();
+		if (!this.posing) return all;
+		for (const f of this.followers) if (f.offset) all.set(f.name, { at: f.to, parent: this.hangsOn.get(f.name) ?? f.bone });
+		for (const [name, { bind, parent }] of this.base) all.set(name, { at: this.moved.get(name) ?? this.posedBase.get(name)!, bind, parent });
+		return all;
 	}
 
 	/** Load the base skeleton and, with `pose`, stand it up: as in `clip`, else by hand. */
@@ -192,7 +211,7 @@ export class CharacterRig {
 		face?: { motion: FaceMotion; seconds: number } | null
 	): boolean {
 		const expression = this.expression.show(face?.motion ?? null, face ? face.seconds * face.motion.fps : 0);
-		const moved = new Map<string, THREE.Matrix4>();
+		const moved = (this.moved = new Map<string, THREE.Matrix4>());
 		const { looks } = this;
 		if (motion && motion.bones === this.order.length) {
 			// The last frame is the first again.

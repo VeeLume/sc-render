@@ -36,7 +36,7 @@ type Loading = Map<ScenePart['pieces'][number], Promise<LoadedPiece>>;
 /**
  * A scene tree drawn unposed, in its root's own frame (a ship and its
  * loadout), with a cell's assembly and materials. An attachment's holder
- * group carries `userData.port`.
+ * group carries `userData.port`, and `userData.bone` where it moves with one.
  */
 export async function buildScene(lib: Library, root: ScenePart, log: string[]): Promise<THREE.Group> {
 	const rig = new CharacterRig(lib, root);
@@ -226,6 +226,7 @@ async function buildItem(
 		// origin) sits on the port.
 		const holder = new THREE.Group();
 		if (at.port) holder.userData.port = at.port;
+		if (posed) holder.userData.bone = name;
 		holder.position.set(...at.offset_position);
 		holder.quaternion.set(...at.offset_rotation);
 		if (at.item_helper) {
@@ -286,7 +287,7 @@ function indexedBox(positions: Float32Array, index: Uint32Array): THREE.Box3 {
  * Puts a vertex where the pose has it, as three's `getVertexPosition` for a
  * mesh bound as here, which works its bones out anew for every vertex.
  */
-function posedVertices(mesh: THREE.SkinnedMesh): (i: number, to: THREE.Vector3) => void {
+export function posedVertices(mesh: THREE.SkinnedMesh): (i: number, to: THREE.Vector3) => void {
 	const { bones, boneInverses } = mesh.skeleton;
 	const moved = bones.map((b, k) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, boneInverses[k]));
 	const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
