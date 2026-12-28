@@ -110,6 +110,14 @@ Nothing here may ship game data: every asset is read from the local install at r
   (`lab-catalog/src/motions.rs`), to choose which the library offers (`motions()` in `scene.rs`).
   `Cell.playChain` plays several after each other (`Assets::motion_chain`, `/motion_chain`): each
   goes over into the next, and with `looped` the last into the first.
+- **Poses of one's own** (`Cell.adjust`, `rig.ts`): a hook that changes every pose after the motion and
+  before the head turns: `body` any bone of the skeleton, `added` the bones worn skins bring (a face's
+  194). What a case can say is built on it (`apps/lab/src/lib/checks/pose.ts`): `pose` (hands placed by
+  reach, palm and grip; bones turned; an expression), `hold` (any item on a bone, by default
+  `RightWeaponBone`, where the game's grips fit) and `caption`. Start from the game's clip that comes
+  nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. The
+  expressions are fits by hand: the game's `_face.caf` clips move no bones, they drive its expression rig
+  (`.dna`), which nothing here reads. Examples: `cases/poses.json`.
 - **Looking at the viewer** (`SceneItem.look`, `gaze.ts`, `Cell.lookAtViewer`): a character's head
   and eyes follow the camera, on top of any motion; a mannequin's never do. Neck and head are turned
   by the game's own look poses, `nw_neck_only_lookposes.aim`: a `.caf` under other chunk ids

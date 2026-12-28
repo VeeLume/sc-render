@@ -15,6 +15,7 @@ export {
 	type VolumeData
 } from './library';
 export { type HoloDetail } from './holo-model';
+export { type PoseEdit } from './rig';
 export { ShipView, type ShipMode, type ShipViewOptions, type SliceAxis } from './ship';
 export { DARK_BAY, STAGES, type Stage, type StageCamera, type StageGlow, type StageLamp, type StagePiece, type StageShade } from './stage';
 export { type Palette } from './materials/values';

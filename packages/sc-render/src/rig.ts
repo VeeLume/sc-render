@@ -6,6 +6,22 @@ import type { BoneInfo, ScenePart } from './types';
 
 const DEG = Math.PI / 180;
 
+/** A caller's own changes to a figure's pose. */
+export interface PoseEdit {
+	/**
+	 * Changes a pose in place: `bones` has every bone of the skeleton by
+	 * lower-case name (model space, metres, +Z up, facing +Y), `parents` what
+	 * each hangs from.
+	 */
+	body?(bones: Map<string, THREE.Matrix4>, parents: Map<string, string | null>): void;
+	/**
+	 * Moves of bones that worn skins add, a face's above all, by lower-case
+	 * name: in model space as if the figure stood in its bind pose. What hangs
+	 * on the bone goes along.
+	 */
+	added?: Map<string, THREE.Matrix4>;
+}
+
 const IDENTITY_SCALE = new THREE.Vector3(1, 1, 1);
 
 export const boneMatrix = (b: BoneInfo) =>
@@ -27,16 +43,20 @@ export class CharacterRig {
 	private readonly posedExtra = new Map<string, Promise<THREE.Matrix4 | null>>();
 	/** The base bone an added one hangs from, over any others between them. */
 	private readonly carrier = new Map<string, string>();
+	/** What an added bone hangs from directly. */
+	private readonly hangsOn = new Map<string, string>();
 	/** The base bones in the skeleton's order, as a motion has them. */
 	private order: string[] = [];
 	/** What moves with a base bone: `to` is that bone times `offset`. */
-	private followers: { bone: string; offset: THREE.Matrix4 | null; to: THREE.Matrix4; eye: boolean }[] = [];
+	private followers: { name: string; bone: string; offset: THREE.Matrix4 | null; to: THREE.Matrix4; eye: boolean }[] = [];
 	/** How it turns its head; `null` when it cannot. */
 	private looks: LookPoses | null = null;
 	/** The neck or head joint each bone hangs from, itself included. */
 	private readonly onNeck = new Map<string, (typeof JOINTS)[number]>();
 	/** Where the head faces over a whole motion (`null`: the still pose). */
 	private readonly facing = new Map<MotionData | null, Angles>();
+	/** The caller's own changes to every pose, before the head turns to a viewer. */
+	edit: PoseEdit | null = null;
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
 	posing = false;
 	/** What the pose did, for the render log. */
@@ -147,7 +167,7 @@ export class CharacterRig {
 		to.copy(at);
 		const bone = this.posedBase.has(key) ? key : this.carrier.get(key);
 		const eye = /^facial_.*_eyeball$/.test(key);
-		if (bone) this.followers.push({ bone, offset: bone === key ? null : this.posedBase.get(bone)!.clone().invert().multiply(at), to, eye });
+		if (bone) this.followers.push({ name: key, bone, offset: bone === key ? null : this.posedBase.get(bone)!.clone().invert().multiply(at), to, eye });
 		return true;
 	}
 
@@ -172,11 +192,15 @@ export class CharacterRig {
 			const used = new Set(this.followers.map((f) => f.bone));
 			if (looks) for (const bone of [looks.chest, ...JOINTS]) used.add(bone);
 			this.order.forEach((bone, i) => {
-				if (!used.has(bone)) return;
+				if (!used.has(bone) && !this.edit) return;
 				p.fromArray(motion.data, from + i * 7).lerp(q.fromArray(motion.data, to + i * 7), at - frame);
 				r.fromArray(motion.data, from + i * 7 + 3).slerp(s.fromArray(motion.data, to + i * 7 + 3), at - frame);
 				moved.set(bone, new THREE.Matrix4().compose(p, r, IDENTITY_SCALE));
 			});
+		}
+		if (this.edit) {
+			for (const [bone, still] of this.posedBase) if (!moved.has(bone)) moved.set(bone, still.clone());
+			this.edit.body?.(moved, new Map([...this.base].map(([bone, b]) => [bone, b.parent])));
 		}
 		const at = (bone: string) => moved.get(bone) ?? this.posedBase.get(bone)!;
 		let arrived = true;
@@ -205,10 +229,27 @@ export class CharacterRig {
 		}
 		for (const f of this.followers) {
 			f.to.copy(at(f.bone));
-			if (f.offset) f.to.multiply(f.offset);
+			if (f.offset) {
+				const by = this.edit?.added && this.movedBy(this.edit.added, f.name);
+				if (by) {
+					const bind = this.base.get(f.bone)!.bind;
+					f.to.multiply(bind.clone().invert()).multiply(by).multiply(bind);
+				}
+				f.to.multiply(f.offset);
+			}
 			if (f.eye && eyes && looks && look?.viewer) f.to.premultiply(looks.eye(at('head'), new THREE.Vector3().setFromMatrixPosition(f.to), look.viewer, eyes));
 		}
 		return arrived;
+	}
+
+	/** What `moves` do to an added bone, those it hangs on included; `null` for nothing. */
+	private movedBy(moves: Map<string, THREE.Matrix4>, name: string): THREE.Matrix4 | null {
+		let all: THREE.Matrix4 | null = null;
+		for (let at: string | undefined = name; at; at = this.hangsOn.get(at)) {
+			const own = moves.get(at);
+			if (own) all = all ? all.premultiply(own) : own.clone();
+		}
+		return all;
 	}
 
 	/** Where the head faces on average over a motion, or in the still pose. */
@@ -263,6 +304,7 @@ export class CharacterRig {
 			if (!parentPosed) return boneMatrix(b);
 			const carrier = this.posedBase.has(parentKey) ? parentKey : this.carrier.get(parentKey);
 			if (carrier) this.carrier.set(key, carrier);
+			this.hangsOn.set(key, parentKey);
 			// Keep its bind offset from where the parent rests.
 			const local = ((await this.rest(parentKey)) ?? boneMatrix(parent)).invert().multiply(boneMatrix(b));
 			return parentPosed.clone().multiply(local);

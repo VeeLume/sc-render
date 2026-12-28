@@ -1,5 +1,6 @@
 // Draws a case of `render/cases` and holds it still: for the lab's Checks page
 // and for `render/render.mjs`, which has no window.
+import * as THREE from 'three';
 import * as sc from '@veelume/sc-render';
 import type { ChildSpec, HangarShip, InventoryNode, ItemSummary, ShipSummary, TryOn } from '../bindings';
 import { attached, everything } from '../inventory';
@@ -7,6 +8,7 @@ import { INVENTORY_LIGHT } from '../light';
 import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
 import { FORMATS, TARGETS, type ClipFormat } from '../clips/targets';
 import { base64 } from './pictures';
+import { poseEdit, type Pose, type Rest } from './pose';
 import { sphere } from './spheres';
 
 /** What to draw: an item, a figure or a ship, and how. */
@@ -42,6 +44,12 @@ export interface Case {
 	time?: number;
 	/** `false`: a character looks ahead, not at the viewer. */
 	look?: boolean;
+	/** The figure's motion or stand, changed: arms, fingers, face, any bone. */
+	pose?: Pose;
+	/** Items on the figure's bones, in its hands above all. */
+	hold?: Held[];
+	/** Text over the picture, as on a meme; a line break where it has one. */
+	caption?: { top?: string; bottom?: string };
 	/** `Cell.setView`. */
 	turn?: number;
 	zoom?: number;
@@ -75,6 +83,19 @@ export interface Case {
 	};
 }
 
+/** An item on a bone. */
+export interface Held {
+	/** As `Case.item`. */
+	item: string;
+	/** By default the bone of the right hand that carries items. */
+	bone?: string;
+	/** Metres and degrees (X, then Y, then Z) in the bone's frame. */
+	at?: [number, number, number];
+	turn?: [number, number, number];
+	/** The item's own bone or node that meets the bone, instead of its origin. */
+	helper?: string;
+}
+
 /** Where the pictures are drawn: the lab, or a page of `lab-serve`. */
 export interface Host {
 	/** One of the lab's commands, by its name there. */
@@ -101,6 +122,40 @@ function named<T extends { label: string; record: string | null }>(all: T[], nam
 		all.find((x) => x.label.toLowerCase() === wanted) ??
 		all.find((x) => x.label.toLowerCase().includes(wanted) || x.record?.toLowerCase().includes(wanted))
 	);
+}
+
+/** The bone the game hangs a held item on. */
+const HAND = 'rightweaponbone';
+
+/** Degrees about X, then Y, then Z as a quaternion. */
+function turned(by: [number, number, number]): [number, number, number, number] {
+	const [x, y, z] = by.map((d) => (d * Math.PI) / 180);
+	return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'ZYX')).toArray();
+}
+
+/** `picture` with white, black-edged text at its top and bottom, as large as fits. */
+function captioned(picture: HTMLCanvasElement, caption: Case['caption']): HTMLCanvasElement {
+	if (!caption) return picture;
+	const out = document.createElement('canvas');
+	const { width, height } = Object.assign(out, { width: picture.width, height: picture.height });
+	const g = out.getContext('2d')!;
+	g.drawImage(picture, 0, 0);
+	Object.assign(g, { textAlign: 'center', textBaseline: 'middle', fillStyle: '#fff', strokeStyle: '#000', lineJoin: 'round' });
+	const write = (text: string, bottom: boolean) => {
+		const lines = text.toUpperCase().split('\n');
+		let size = height / 8;
+		const font = () => (g.font = `900 ${size}px Impact, "Arial Black", sans-serif`);
+		for (font(); size > 8 && lines.some((l) => g.measureText(l).width > width * 0.92); font()) size *= 0.95;
+		g.lineWidth = size / 6;
+		lines.forEach((line, i) => {
+			const y = bottom ? height - (lines.length - i - 0.35) * size * 1.08 : (i + 0.65) * size * 1.08;
+			g.strokeText(line, width / 2, y);
+			g.fillText(line, width / 2, y);
+		});
+	};
+	if (caption.top) write(caption.top, false);
+	if (caption.bottom) write(caption.bottom, true);
+	return out;
 }
 
 /** Milliseconds a frame takes until its pixels can be read. */
@@ -179,8 +234,31 @@ export class Artist {
 		}
 		const worn = await Promise.all((k.worn ?? []).map((w) => this.guidOf(w)));
 		const { scene } = await this.host.command<TryOn>('try_on', { body, character, worn });
+		await Promise.all((k.hold ?? []).map(async (h) => {
+			const held = await this.host.command<sc.SceneItem>('item_scene', { guid: await this.guidOf(h.item), body });
+			scene.root.attachments.push({
+				bone: h.bone ?? HAND,
+				offset_position: h.at ?? [0, 0, 0],
+				offset_rotation: turned(h.turn ?? [0, 0, 0]),
+				item_helper: h.helper ?? null,
+				port: null,
+				part: held.root
+			});
+		}));
 		// As wide as the canvas allows, within what suits a figure.
 		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks };
+	}
+
+	/** Where the bones of a figure's head are at rest. */
+	private async faceOf(part: sc.ScenePart): Promise<Rest> {
+		const heads: string[] = [];
+		const walk = (p: sc.ScenePart) => {
+			for (const { geometry } of p.pieces) if (/_head\.skin$/i.test(geometry)) heads.push(geometry);
+			for (const a of p.attachments) walk(a.part);
+		};
+		walk(part);
+		const bones = heads.length ? await this.host.source.skeleton(heads[0]) : [];
+		return new Map(bones.map((b) => [b.name.toLowerCase(), new THREE.Vector3(...b.position)]));
 	}
 
 	private async showCell(k: Case, log: string[]) {
@@ -197,10 +275,13 @@ export class Artist {
 		view.resize(width, height, 1);
 		view.through(k.camera ?? null);
 		log.push(...(await view.setStage(stage)));
+		const edit = k.pose ? poseEdit(k.pose, k.pose.face && (await this.faceOf(scene.root))) : null;
+		// A commit's renderer from before it could (`--against`) does without.
+		if (edit || view.adjust) view.adjust(edit);
 		await view.play(k.motion ?? null, k.over ?? null);
 		log.push(...(await view.show(scene, INVENTORY_LIGHT, false, looks)));
 		view.setView({ turn: k.turn, zoom: k.zoom, pan: k.pan });
-		return { view, picture: k.capture ? view.capture(k.capture) : view.canvas };
+		return { view, picture: captioned(k.capture ? view.capture(k.capture) : view.canvas, k.caption) };
 	}
 
 	private async showShip(k: Case, log: string[]) {

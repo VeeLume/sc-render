@@ -11,7 +11,7 @@ import { Gaze } from './gaze';
 import { Library, type MotionChain, type MotionData, type RenderSource } from './library';
 import { lightBySurroundings } from './materials/patch';
 import { type OpenRenderer, closeRenderer, freeModel, openRenderer } from './renderer';
-import { CharacterRig } from './rig';
+import { CharacterRig, type PoseEdit } from './rig';
 import { type Stage, type StageCamera, StageRoom } from './stage';
 import { type FrameStats, frameStats } from './stats';
 import { studioEnvironment } from './studio';
@@ -110,6 +110,8 @@ export class Cell {
 	/** Whether a character looks at the viewer, and how far it has got with that. */
 	private watching = true;
 	private gaze = new Gaze();
+	/** What `adjust` asked for. */
+	private edit: PoseEdit | null = null;
 	/** The shown item without its pose and turn. */
 	private model: THREE.Object3D | null = null;
 	/** The head has yet to arrive. */
@@ -296,6 +298,7 @@ export class Cell {
 		this.frame = fit;
 		// Measured standing still; from here on it may move.
 		this.rig = rig;
+		rig.edit = this.edit;
 		this.motions = fx.motions;
 		this.motion = motion;
 		this.model = model;
@@ -398,6 +401,16 @@ export class Cell {
 	hold(seconds: number | null) {
 		if (seconds === null && this.held !== null) this.started = performance.now() - this.held * 1000;
 		this.held = seconds;
+		this.follow();
+	}
+
+	/**
+	 * Change every pose the figure takes, still or in a motion, before its head
+	 * turns to the viewer; `null` for none. Stays over the next `show`.
+	 */
+	adjust(edit: PoseEdit | null) {
+		this.edit = edit;
+		if (this.rig) this.rig.edit = edit;
 		this.follow();
 	}
 
