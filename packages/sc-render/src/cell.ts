@@ -15,7 +15,7 @@ import { CharacterRig, type PoseEdit } from './rig';
 import { type Stage, type StageCamera, StageRoom } from './stage';
 import { type FrameStats, frameStats } from './stats';
 import { studioEnvironment } from './studio';
-import type { SceneItem, SceneMotion } from './types';
+import type { FaceMotion, SceneItem, SceneMotion } from './types';
 
 const DEG = Math.PI / 180;
 
@@ -112,6 +112,8 @@ export class Cell {
 	private gaze = new Gaze();
 	/** What `adjust` asked for. */
 	private edit: PoseEdit | null = null;
+	/** What `playFace` asked for. */
+	private face: FaceMotion | null = null;
 	/** The shown item without its pose and turn. */
 	private model: THREE.Object3D | null = null;
 	/** The head has yet to arrive. */
@@ -352,9 +354,23 @@ export class Cell {
 		return this.start(chain, null);
 	}
 
+	/**
+	 * Play a face animation of the game's on the figure's head, along with its
+	 * motion, or `null` for the face at rest. Both start together: a shorter
+	 * face stays as it ends until the motion starts over, during a longer one
+	 * the motion repeats. A figure without the head it is for is left as it is.
+	 * Stays over the next `show`; `capture` takes the face at rest.
+	 */
+	playFace(face: FaceMotion | null) {
+		this.face = face;
+		this.follow();
+	}
+
 	/** Seconds until what plays starts over; 0 for a held pose. */
 	get duration(): number {
-		return this.motion ? (this.motion.frames - 1) / this.motion.fps : 0;
+		const [body, face] = [this.motion, this.face].map((m) => (m ? (m.frames - 1) / m.fps : 0));
+		// A little longer than the motion is no reason for another round.
+		return body ? body * Math.max(1, Math.ceil(face / body - 0.05)) : face;
 	}
 
 	/** The moment of the motion shown now, in seconds. */
@@ -421,7 +437,8 @@ export class Cell {
 		if (this.held !== null) step = Infinity;
 		model.updateWorldMatrix(true, false);
 		const viewer = this.watching ? model.worldToLocal((this.outer ?? this.camera).position.clone()) : null;
-		this.turning = !rig.move(this.motion, this.seconds(), { gaze, viewer, step });
+		const face = this.face && { motion: this.face, seconds: this.time };
+		this.turning = !rig.move(this.motion, this.seconds(), { gaze, viewer, step }, face);
 	}
 
 	/** The viewer or the figure has turned: let the head follow. */
@@ -455,7 +472,7 @@ export class Cell {
 	/** Draw frame after frame for as long as something moves in view. */
 	private run() {
 		// A held pose has one frame, and that is drawn already.
-		const moves = !this.disposed && this.held === null && (this.turning || (!!this.motion && this.motion.frames > 1));
+		const moves = !this.disposed && this.held === null && (this.turning || this.duration > 0);
 		if (!moves || !this.inView) {
 			clearTimeout(this.asking);
 			this.asking = undefined;

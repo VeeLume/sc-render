@@ -26,10 +26,10 @@ export class FaceField {
 	/** What has followed it, by file. */
 	private readonly followed = new Map<string, Float32Array>();
 
-	/** `base`: the head's vertices before the face; `offsets`: how each moves. */
+	/** `base`: the head's vertices before the face; `offsets`: how each moves (none for `followedBy` alone). */
 	constructor(
 		base: Float32Array,
-		private readonly offsets: ArrayLike<number>
+		private readonly offsets: ArrayLike<number> = []
 	) {
 		this.tree = Uint32Array.from({ length: base.length / 3 }, (_, v) => v);
 		const split = (from: number, to: number, axis: number) => {
@@ -89,10 +89,9 @@ export class FaceField {
 	}
 
 	private moves(positions: Float32Array): Float32Array {
-		const { found, far, offsets } = this;
+		const { found, offsets } = this;
 		const out = new Float32Array(positions.length);
-		const count = Math.min(NEIGHBOURS, this.tree.length);
-		const weights = new Float64Array(count);
+		const weights = new Float64Array(Math.min(NEIGHBOURS, this.tree.length));
 		const first = firstAt(positions);
 		for (let p = 0; p < positions.length; p += 3) {
 			const known = first[p / 3] * 3;
@@ -100,21 +99,80 @@ export class FaceField {
 				out.copyWithin(p, known, known + 3);
 				continue;
 			}
-			far.fill(Infinity);
-			this.search(positions[p], positions[p + 1], positions[p + 2], 0, this.tree.length, 0);
-			const radius = Math.sqrt(far[NEIGHBOURS]);
-			let sum = 0;
-			for (let i = 0; i < count; i++) {
-				const d = Math.max(Math.sqrt(far[i]), 1e-7);
-				weights[i] = radius === Infinity ? 1 / (d * d) : ((radius - d) / (radius * d)) ** 2;
-				sum += weights[i];
-			}
-			for (let i = 0; i < count; i++) {
-				const w = sum > 0 ? weights[i] / sum : 1 / count;
-				for (let k = 0; k < 3; k++) out[p + k] += w * offsets[found[i] * 3 + k];
-			}
+			this.near(positions[p], positions[p + 1], positions[p + 2], weights);
+			for (let i = 0; i < weights.length; i++) for (let k = 0; k < 3; k++) out[p + k] += weights[i] * offsets[found[i] * 3 + k];
 		}
 		return out;
+	}
+
+	/** Look up the vertices that move a point (`found`), and how much each does. */
+	private near(x: number, y: number, z: number, weights: Float64Array) {
+		const { far } = this;
+		const count = weights.length;
+		far.fill(Infinity);
+		this.search(x, y, z, 0, this.tree.length, 0);
+		const radius = Math.sqrt(far[NEIGHBOURS]);
+		let sum = 0;
+		for (let i = 0; i < count; i++) {
+			const d = Math.max(Math.sqrt(far[i]), 1e-7);
+			weights[i] = radius === Infinity ? 1 / (d * d) : ((radius - d) / (radius * d)) ** 2;
+			sum += weights[i];
+		}
+		for (let i = 0; i < count; i++) weights[i] = sum > 0 ? weights[i] / sum : 1 / count;
+	}
+
+	/**
+	 * How `positions` follow the head from moment to moment, its vertices going
+	 * as far as `reach` says: those that may move by more than `still`; `null`
+	 * for none.
+	 */
+	followedBy(positions: Float32Array, reach: Float32Array, still: number): Followed | null {
+		const count = Math.min(NEIGHBOURS, this.tree.length);
+		const weights = new Float64Array(count);
+		// The nearest have nearly all the say, and this is worked out anew for every frame.
+		const kept = Math.min(8, count);
+		const [vertices, from, much]: number[][] = [[], [], []];
+		for (let v = 0; v < positions.length / 3; v++) {
+			this.near(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], weights);
+			if (weights.reduce((sum, w, i) => sum + w * reach[this.found[i]], 0) <= still) continue;
+			vertices.push(v);
+			let sum = 0;
+			for (let i = 0; i < kept; i++) sum += weights[i];
+			for (let i = 0; i < kept; i++) {
+				from.push(this.found[i]);
+				much.push(weights[i] / sum);
+			}
+		}
+		return vertices.length ? { vertices: Uint32Array.from(vertices), from: Uint32Array.from(from), much: Float32Array.from(much) } : null;
+	}
+}
+
+/** The vertices of a mesh that follow a head: which of the head's move each, and how much. */
+export interface Followed {
+	vertices: Uint32Array;
+	/** As many for each vertex, one vertex after the other; `much` likewise. */
+	from: Uint32Array;
+	much: Float32Array;
+}
+
+/** Put what follows into `to`: `rest` moved by the head's `offsets`. */
+export function moveFollowed({ vertices, from, much }: Followed, rest: Float32Array, offsets: Float32Array, to: Float32Array) {
+	const count = from.length / vertices.length;
+	for (let i = 0; i < vertices.length; i++) {
+		const v = vertices[i] * 3;
+		let x = rest[v];
+		let y = rest[v + 1];
+		let z = rest[v + 2];
+		for (let n = i * count; n < (i + 1) * count; n++) {
+			const w = much[n];
+			const o = from[n] * 3;
+			x += w * offsets[o];
+			y += w * offsets[o + 1];
+			z += w * offsets[o + 2];
+		}
+		to[v] = x;
+		to[v + 1] = y;
+		to[v + 2] = z;
 	}
 }
 
@@ -157,17 +215,41 @@ export function moveVertices(
 ): { positions: Float32Array<ArrayBuffer>; normals: Float32Array<ArrayBuffer> | null } {
 	const moved = Float32Array.from(positions, (p, i) => p + offsets[i]);
 	if (!normals) return { positions: moved, normals };
-	// Vertices split along a texture seam share their normal.
-	const same = firstAt(positions);
-	const before = smoothNormals(positions, indices, same);
-	const after = smoothNormals(moved, indices, same);
 	const turned = new Float32Array(normals.length);
-	for (let v = 0; v < same.length; v++) {
-		const n = [0, 1, 2].map((k) => normals[v * 3 + k] + after[same[v] * 3 + k] - before[same[v] * 3 + k]);
-		const length = Math.hypot(n[0], n[1], n[2]) || 1;
-		for (let k = 0; k < 3; k++) turned[v * 3 + k] = n[k] / length;
-	}
+	new TurningNormals(positions, normals, indices).turn(moved, turned);
 	return { positions: moved, normals: turned };
+}
+
+/** A mesh's normals, turned as far as its surface turned from where it was. */
+export class TurningNormals {
+	/** Vertices split along a texture seam share their normal. */
+	private readonly same: Uint32Array;
+	private readonly before: Float32Array;
+
+	constructor(
+		positions: Float32Array,
+		readonly rest: Float32Array,
+		private readonly indices: Uint32Array
+	) {
+		this.same = firstAt(positions);
+		this.before = smoothNormals(positions, indices, this.same);
+	}
+
+	/** Into `to`, for the surface at `moved`. */
+	turn(moved: Float32Array, to: Float32Array) {
+		const { same, before, rest } = this;
+		const after = smoothNormals(moved, this.indices, same);
+		for (let v = 0; v < same.length; v++) {
+			const [i, o] = [v * 3, same[v] * 3];
+			const x = rest[i] + after[o] - before[o];
+			const y = rest[i + 1] + after[o + 1] - before[o + 1];
+			const z = rest[i + 2] + after[o + 2] - before[o + 2];
+			const length = Math.hypot(x, y, z) || 1;
+			to[i] = x / length;
+			to[i + 1] = y / length;
+			to[i + 2] = z / length;
+		}
+	}
 }
 
 function smoothNormals(p: Float32Array, indices: Uint32Array, same: Uint32Array): Float32Array {

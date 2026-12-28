@@ -22,9 +22,8 @@ export interface Reach {
 }
 
 /**
- * An expression, made by hand from the head's bones: the game's own face
- * animations drive its expression rig, which nothing here reads. 1 is much,
- * 0 nothing.
+ * An expression, made by hand from the head's bones, for what none of the
+ * game's own face animations (`Case.face`) does. 1 is much, 0 nothing.
  */
 export interface Face {
 	/** How far the mouth is open. */

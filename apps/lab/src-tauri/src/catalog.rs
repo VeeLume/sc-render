@@ -8,7 +8,7 @@ use lab_catalog::{
     Body, Catalog, ChildSpec, ExposureDirection, HangarShip, InventoryNode, ItemSummary,
     ShipSummary, ShotResult, ShotSpec, TryOn, WeaponSummary,
 };
-use sc_render::{Location, SceneItem};
+use sc_render::{FaceMotion, Location, SceneItem};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_sc_render::ScRenderExt;
 
@@ -225,6 +225,24 @@ pub async fn character_look(
         catalog
             .character_look(&assets, path)
             .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// The game's face animation `clip` on the head `geometry` (its `.skin`), with
+/// the face of the saved character `file` (`.chf`).
+#[tauri::command]
+#[specta::specta]
+pub async fn face_motion(
+    app: AppHandle,
+    geometry: String,
+    clip: String,
+    file: Option<String>,
+) -> Result<FaceMotion, String> {
+    blocking(move || {
+        let assets = app.sc_render().assets()?;
+        let file = file.as_deref().map(std::path::Path::new);
+        lab_catalog::face_motion(&assets, &geometry, &clip, file).map_err(|e| e.to_string())
     })
     .await
 }

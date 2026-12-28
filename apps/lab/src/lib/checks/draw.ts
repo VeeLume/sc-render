@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import * as sc from '@veelume/sc-render';
 import type { ChildSpec, HangarShip, InventoryNode, ItemSummary, ShipSummary, TryOn } from '../bindings';
+import { faceClipOf, headOf } from '../face';
 import { attached, everything } from '../inventory';
 import { INVENTORY_LIGHT } from '../light';
 import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
@@ -43,6 +44,8 @@ export interface Case {
 	motion?: string;
 	over?: string;
 	time?: number;
+	/** The game's face animation for a character: a `_face.caf`, or `true` for the one that goes with `motion`. */
+	face?: string | true;
 	/** `false`: a character looks ahead, not at the viewer. */
 	look?: boolean;
 	/** The figure's motion or stand, changed: arms, fingers, face, any bone. */
@@ -211,7 +214,7 @@ export class Artist {
 		return hit.guid;
 	}
 
-	private async sceneOf(k: Case, shape: number, log: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks }> {
+	private async sceneOf(k: Case, shape: number, log: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks; file?: string }> {
 		const body = k.body ?? 'Female';
 		if (k.sphere) return { scene: sphere(k.sphere) };
 		if (k.item) return { scene: await this.host.command('item_scene', { guid: await this.guidOf(k.item), body }) };
@@ -223,6 +226,7 @@ export class Artist {
 		if (!k.figure) throw new Error('a case names an item, inventory, figure, ship or sphere');
 		let character: ChildSpec | null = null;
 		let looks: sc.Looks | undefined;
+		let saved: string | undefined;
 		if (k.figure === 'character') {
 			const node = await this.player();
 			character = { port: '', guid: node.guid!, children: attached(node) };
@@ -231,6 +235,7 @@ export class Artist {
 				const { parts, notes } = await this.host.command<{ parts: sc.PartLook[]; notes: string[] }>('character_look', { path: file.path });
 				log.push(...notes);
 				looks = new Map(parts.map((p) => [p.item, p]));
+				saved = file.path;
 			}
 		}
 		const worn = await Promise.all((k.worn ?? []).map((w) => this.guidOf(w)));
@@ -247,19 +252,25 @@ export class Artist {
 			});
 		}));
 		// As wide as the canvas allows, within what suits a figure.
-		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks };
+		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks, file: saved };
 	}
 
 	/** Where the bones of a figure's head are at rest. */
 	private async faceOf(part: sc.ScenePart): Promise<Rest> {
-		const heads: string[] = [];
-		const walk = (p: sc.ScenePart) => {
-			for (const { geometry } of p.pieces) if (/_head\.skin$/i.test(geometry)) heads.push(geometry);
-			for (const a of p.attachments) walk(a.part);
-		};
-		walk(part);
-		const bones = heads.length ? await this.host.source.skeleton(heads[0]) : [];
+		const head = headOf(part);
+		const bones = head ? await this.host.source.skeleton(head) : [];
 		return new Map(bones.map((b) => [b.name.toLowerCase(), new THREE.Vector3(...b.position)]));
+	}
+
+	/** The case's face animation on the figure's head. */
+	private async faceMotion(k: Case, scene: sc.SceneItem, file: string | undefined): Promise<sc.FaceMotion | null> {
+		if (!k.face) return null;
+		const geometry = headOf(scene.root);
+		if (!geometry) throw new Error('the figure has no head for a face animation');
+		const body = scene.motions.find((m) => m.id === k.motion)?.clip ?? k.motion;
+		if (k.face === true && !body) throw new Error('"face": true goes with a "motion"');
+		const clip = k.face === true ? faceClipOf(body!) : k.face;
+		return this.host.command('face_motion', { geometry, clip, file: file ?? null });
 	}
 
 	private async showCell(k: Case, log: string[]) {
@@ -268,7 +279,8 @@ export class Artist {
 		const [width, height] = k.size ?? [800, 800];
 		const stage = k.stage ? sc.STAGES.find((s) => s.name.toLowerCase().includes(k.stage!.toLowerCase())) : null;
 		if (stage === undefined) throw new Error(`no stage: ${k.stage}`);
-		const { scene, looks } = await this.sceneOf(k, width / height, log);
+		const { scene, looks, file } = await this.sceneOf(k, width / height, log);
+		const face = await this.faceMotion(k, scene, file);
 		const view = (this.cell ??= new sc.Cell(this.host.canvas(), this.host.source));
 		view.lookAtViewer(k.look ?? true);
 		view.hold(k.time ?? 0);
@@ -279,6 +291,7 @@ export class Artist {
 		const edit = k.pose ? poseEdit(k.pose, k.pose.face && (await this.faceOf(scene.root))) : null;
 		// A commit's renderer from before it could (`--against`) does without.
 		if (edit || view.adjust) view.adjust(edit);
+		if (face || view.playFace) view.playFace(face);
 		await view.play(k.motion ?? null, k.over ?? null);
 		log.push(...(await view.show(scene, INVENTORY_LIGHT, false, looks)));
 		view.setView({ turn: k.turn, zoom: k.zoom, pan: k.pan });

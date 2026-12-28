@@ -116,9 +116,8 @@ Nothing here may ship game data: every asset is read from the local install at r
   194). What a case can say is built on it (`apps/lab/src/lib/checks/pose.ts`): `pose` (hands placed by
   reach, palm and grip; bones turned; an expression), `hold` (any item on a bone, by default
   `RightWeaponBone`, where the game's grips fit) and `caption`. Start from the game's clip that comes
-  nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. The
-  expressions are fits by hand: the game's `_face.caf` clips move no bones, they drive its expression rig
-  (`.dna`), which nothing here reads. Examples: `cases/poses.json`.
+  nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. These
+  expressions are fits by hand, for what no face animation of the game's does. Examples: `cases/poses.json`.
 - **Bones between the joints** (`muscles.ts`): `…_def` (muscles) and `…_Start_sIk1` (twist at wrist,
   ankle, shoulder and hip) carry the skin, and only the game's clips move them: no file has a rule. After
   `body` they go along with what it changed; one it moved itself, or whose joints stayed, is left alone.
@@ -128,6 +127,18 @@ Nothing here may ship game data: every asset is read from the local install at r
   look wrong at the hip: the stand has its thighs 6 degrees back, and who sits tips the pelvis back and
   bends the spine forward. `Hips` 10, `Spine` and `Spine1` -10 each, `LeftUpLeg` and `RightUpLeg` 67 comes
   out as the game's sitting clips.
+- **Face animations** (`Cell.playFace`, `face-motion.ts`; `face` of a case): the game's `_face.caf` clips
+  move no bones, they turn the controls of the head's expression rig (channels are the CRC32 of
+  `CTL_...` names, the value is the position's x). `lab-catalog/src/face_motion.rs` reads the rig
+  (`.RigLogic`) and the head's `.dna` and works out per frame where the bones go and how far each shape
+  of the surface is on (`FaceMotion`), for a saved character's own mix of heads. Eyes and teeth go with
+  their bones, brows and lashes also with the head's surface. A body's clip has its face in
+  `face/<name>_face.caf` beside it. The surface is moved on the CPU: morph targets would take one of a
+  material's 16 texture slots. The head's skinning is worked out there too (`FaceSkin`): the GPU's four
+  bones a vertex miss the lid's fold by millimetres, and normals turned with the bones leave it dark in a
+  blink. The rig's wrinkle maps are not drawn. Probe:
+  `cargo run -p lab-catalog --example face_probe -- [clip] [male|female] [.chf]`. The reader belongs in
+  holotable.
 - **Looking at the viewer** (`SceneItem.look`, `gaze.ts`, `Cell.lookAtViewer`): a character's head
   and eyes follow the camera, on top of any motion; a mannequin's never do. Neck and head are turned
   by the game's own look poses, `nw_neck_only_lookposes.aim`: a `.caf` under other chunk ids

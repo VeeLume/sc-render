@@ -24,12 +24,13 @@ pub mod wire;
 pub use container::{ContainerLamp, ContainerScene, PlacedPiece};
 pub use holo::{Holo, HoloEdgeLevel, HoloGeometry, HoloInfo, HoloPart, HoloRequest};
 pub use location::{Location, LocationLight, Room, Star, Surroundings, SurroundingsRef};
-pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo};
+pub use model::{Model, ModelInfo, NodeInfo, SubmeshInfo, strongest_four};
 pub use outfit::{Outfit, character_scene, mannequin_scene};
 pub use published::follow_tags;
 pub use scene::{
-    Fallback, MeshShape, PartLook, Pose, SceneAttachment, SceneItem, SceneLight, SceneMotion,
-    ScenePaletteDecal, ScenePaletteEntry, ScenePart, ScenePiece,
+    FaceMotion, FaceShape, FaceSkin, Fallback, MeshShape, PartLook, Pose, SceneAttachment,
+    SceneItem, SceneLight, SceneMotion, ScenePaletteDecal, ScenePaletteEntry, ScenePart,
+    ScenePiece,
 };
 pub use ship::{InteriorBrush, NodePart, ShipScene};
 pub use texture::{Mip, Rgba, TextureKind, Volume};

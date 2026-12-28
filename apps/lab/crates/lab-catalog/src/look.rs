@@ -149,18 +149,21 @@ fn modified(p: &Path) -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// A `.chf` file as JSON.
+pub(crate) fn read_character(path: &Path) -> Result<Value> {
+    let bad = |e: &dyn std::fmt::Display| Error::Catalog(format!("{}: {e}", path.display()));
+    let bytes = std::fs::read(path).map_err(|e| bad(&e))?;
+    let json = starbreaker_chf::chf_to_json(&bytes).map_err(|e| bad(&e))?;
+    serde_json::from_str(&json).map_err(|e| bad(&e))
+}
+
 /// Read what a `.chf` file changes on its character's items.
 pub(crate) fn character_look(
     assets: &Assets,
     files: &LookFiles,
     path: impl Into<PathBuf>,
 ) -> Result<CharacterLook> {
-    let path = path.into();
-    let bytes =
-        std::fs::read(&path).map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
-    let json = starbreaker_chf::chf_to_json(&bytes)
-        .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
-    let v: Value = serde_json::from_str(&json).map_err(|e| Error::Catalog(e.to_string()))?;
+    let v = read_character(&path.into())?;
     let mut notes = Vec::new();
     let mut face = crate::face::face_shapes(assets, &v["dna"], &mut notes);
     let mut items = Vec::new();

@@ -6,7 +6,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { Button, Icon, Loading, Picker, Section, Segmented } from '@veelume/ui';
-	import { STAGES, type AxisLock, type Cell } from '@veelume/sc-render';
+	import { STAGES, type AxisLock, type Cell, type SceneItem } from '@veelume/sc-render';
 	import { Viewport } from '@veelume/sc-render/svelte';
 	import { tauriSource } from '@veelume/sc-render/tauri';
 	import Column from '$lib/components/Column.svelte';
@@ -79,8 +79,28 @@
 			await cell.play(motion === BIND ? null : motion, over).catch(() => {});
 			const scene = { ...dressed.scene, aspect: viewAspect() };
 			const log = await cell.show(scene, INVENTORY_LIGHT, keepView, dressed.looks, motion === BIND ? false : undefined);
-			if (current()) drawing.log = log;
+			if (!current()) return;
+			drawing.log = log;
+			shown = scene;
+			express();
 		});
+
+	let shown: SceneItem | null = null;
+	/** Whose face plays, and with which animation. */
+	let expressed = '';
+	/** Have the face go along with the animation, where the game has one for it. */
+	function express() {
+		const m = motion;
+		const wanted = [figure.who, figure.body, figure.look, m].join('|');
+		if (!shown || wanted === expressed) return;
+		expressed = wanted;
+		cell?.playFace(null);
+		if (!m) return;
+		figure
+			.faceFor(m, shown)
+			.then((face) => wanted === expressed && cell?.playFace(face))
+			.catch((e) => wanted === expressed && drawing.fail(`This animation's face cannot be played: ${e}`));
+	}
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	/** Several parts switched quickly are drawn once. */
@@ -117,6 +137,7 @@
 		if ((motion === BIND) !== (was === BIND)) return show(true);
 		const [m, o] = [motion, over];
 		if (m === BIND) return;
+		express();
 		cell?.play(m, o).catch((e) => {
 			if (motion === m && over === o) drawing.fail(`This animation cannot be played: ${e}`);
 		});

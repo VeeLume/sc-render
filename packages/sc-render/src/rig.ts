@@ -1,9 +1,10 @@
 // A character's bones: where a pose, a motion and the turn of the head put them.
 import * as THREE from 'three';
+import { Expression } from './face-motion';
 import { type Angles, Gaze, JOINTS, LookPoses, headShare } from './gaze';
 import { Library, type MotionChain, type MotionData } from './library';
 import { Muscles } from './muscles';
-import type { BoneInfo, ScenePart } from './types';
+import type { BoneInfo, FaceMotion, ScenePart } from './types';
 
 const DEG = Math.PI / 180;
 
@@ -61,6 +62,8 @@ export class CharacterRig {
 	private muscles: Muscles | null = null;
 	/** The caller's own changes to every pose, before the head turns to a viewer. */
 	edit: PoseEdit | null = null;
+	/** The meshes of its face, for a face animation. */
+	readonly expression = new Expression();
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
 	posing = false;
 	/** What the pose did, for the render log. */
@@ -179,9 +182,16 @@ export class CharacterRig {
 	 * Move everything that follows a bone to `seconds` into `motion` (which
 	 * repeats), or back to the still pose. With `look` the head goes on towards
 	 * a viewer there (`viewer`, model space; `null` for straight ahead) for
-	 * `step` seconds. Returns whether the head has arrived.
+	 * `step` seconds. `face` is what the face does, at a moment of its own;
+	 * without it the face is at rest. Returns whether the head has arrived.
 	 */
-	move(motion: MotionData | null, seconds = 0, look?: { gaze: Gaze; viewer: THREE.Vector3 | null; step: number }): boolean {
+	move(
+		motion: MotionData | null,
+		seconds = 0,
+		look?: { gaze: Gaze; viewer: THREE.Vector3 | null; step: number },
+		face?: { motion: FaceMotion; seconds: number } | null
+	): boolean {
+		const expression = this.expression.show(face?.motion ?? null, face ? face.seconds * face.motion.fps : 0);
 		const moved = new Map<string, THREE.Matrix4>();
 		const { looks } = this;
 		if (motion && motion.bones === this.order.length) {
@@ -240,15 +250,28 @@ export class CharacterRig {
 			f.to.copy(at(f.bone));
 			if (f.offset) {
 				const by = this.edit?.added && this.movedBy(this.edit.added, f.name);
-				if (by) {
+				const played = expression && this.expressed(expression, f.name);
+				if (by || played) {
 					const bind = this.base.get(f.bone)!.bind;
-					f.to.multiply(bind.clone().invert()).multiply(by).multiply(bind);
+					f.to.multiply(bind.clone().invert());
+					if (by) f.to.multiply(by);
+					if (played) f.to.multiply(played);
+					f.to.multiply(bind);
 				}
 				f.to.multiply(f.offset);
 			}
 			if (f.eye && eyes && looks && look?.viewer) f.to.premultiply(looks.eye(at('head'), new THREE.Vector3().setFromMatrixPosition(f.to), look.viewer, eyes));
 		}
 		return arrived;
+	}
+
+	/** How a face animation moves an added bone: as it says, else as the nearest one it hangs on. */
+	private expressed(moves: Map<string, THREE.Matrix4>, name: string): THREE.Matrix4 | null {
+		for (let at: string | undefined = name; at && !this.base.has(at); at = this.hangsOn.get(at)) {
+			const move = moves.get(at);
+			if (move) return move;
+		}
+		return null;
 	}
 
 	/** What `moves` do to an added bone, those it hangs on included; `null` for nothing. */

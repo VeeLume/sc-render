@@ -41,6 +41,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         catalog::load_character,
         catalog::list_character_files,
         catalog::character_look,
+        catalog::face_motion,
         catalog::list_locations,
         catalog::location,
         catalog::list_ships,
