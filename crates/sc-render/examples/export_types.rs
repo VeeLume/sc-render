@@ -6,8 +6,8 @@
 //! ```
 
 use sc_render::{
-    BoneInfo, ContainerScene, HoloInfo, HoloRequest, Location, MaterialInfo, ModelInfo, MotionStep,
-    PartLook, SceneItem, ShipScene, TextureKind,
+    BoneInfo, ContainerScene, FaceMotion, HoloInfo, HoloRequest, Location, MaterialInfo, ModelInfo,
+    MotionStep, PartLook, SceneItem, ShipScene, TextureKind,
 };
 use specta::TypeCollection;
 use specta_typescript::Typescript;
@@ -28,7 +28,8 @@ fn main() {
         .register::<HoloInfo>()
         .register::<HoloRequest>()
         .register::<PartLook>()
-        .register::<MotionStep>();
+        .register::<MotionStep>()
+        .register::<FaceMotion>();
     Typescript::default()
         .export_to(&path, &types)
         .expect("failed to export types");

@@ -178,7 +178,7 @@ async function buildItem(
 		// A weighted skin on a posing character binds to the posed skeleton.
 		const skin =
 			character.posing && info.joints_offset != null && piece.geometry.toLowerCase().endsWith('.skin')
-				? { bones: await character.skinBones(piece.geometry), rig: character }
+				? { geometry: key, bones: await character.skinBones(piece.geometry), rig: character }
 				: undefined;
 		group.add(await buildModel(loaded, depth ? [] : log, skin, face && { ...face, geometry: key }));
 	}
@@ -388,6 +388,8 @@ function strandsAlong(positions: Float32Array, uvs: Float32Array, indices: Uint3
 
 /** A skin's own bone list and the character rig its bones join (by name). */
 interface SkinBinding {
+	/** The skin's file, lower case. */
+	geometry: string;
 	bones: BoneInfo[];
 	rig: CharacterRig;
 }
@@ -405,6 +407,12 @@ async function buildModel(
 	if (face) {
 		const offsets = faceOffsets(face.geometry, positions, face.shapes, face.field);
 		({ positions, normals } = moveVertices(positions, normals, indices, offsets));
+	}
+	const onFace = !!skin?.bones.some((b) => /^facial_/i.test(b.name));
+	if (onFace && !face) {
+		// An animation writes into them; the file's own are kept for the next show.
+		positions = positions.slice();
+		normals = normals && normals.slice();
 	}
 	const geomAttrs: Record<string, THREE.BufferAttribute> = {
 		position: new THREE.BufferAttribute(positions, 3)
@@ -440,6 +448,7 @@ async function buildModel(
 			await Promise.all(skin.bones.map(async (b) => ((await skin.rig.rest(b.name)) ?? boneMatrix(b)).invert()))
 		);
 		new THREE.Box3().setFromBufferAttribute(geomAttrs.position).getBoundingSphere(around);
+		if (onFace) skin.rig.expression.add({ geometry: skin.geometry, position: geomAttrs.position, normal: geomAttrs.normal ?? null, indices });
 	}
 
 	// Node tree; transforms are parent-relative 3×4 row-major.

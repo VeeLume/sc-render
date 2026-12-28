@@ -14,7 +14,7 @@ use starbreaker_dna::DnaFile;
 use crate::{Error, Result};
 
 /// The file's face parts, in the order the `.dna` numbers them.
-const PARTS: [&str; 13] = [
+pub(crate) const PARTS: [&str; 13] = [
     "EyebrowLeft",
     "EyebrowRight",
     "EyeLeft",
@@ -32,7 +32,7 @@ const PARTS: [&str; 13] = [
 
 /// How much of each head goes into each part: `(head, part, share)`, the
 /// shares of a part adding up to 1.
-fn shares(dna: &Value) -> Vec<(usize, usize, f32)> {
+pub(crate) fn shares(dna: &Value) -> Vec<(usize, usize, f32)> {
     let mut out = Vec::new();
     for (part, name) in PARTS.iter().enumerate() {
         let blends: Vec<(usize, f32)> = dna["face_parts"][name]

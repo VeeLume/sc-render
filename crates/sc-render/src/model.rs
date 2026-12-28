@@ -136,7 +136,7 @@ fn floats<const N: usize>(values: &[[f32; N]]) -> impl Iterator<Item = u8> {
 
 /// A GPU vertex takes four influences: keep the strongest four of up to
 /// eight and scale their weights back to 255.
-fn strongest_four(w: &BoneWeights) -> ([u16; 4], [u8; 4]) {
+pub fn strongest_four(w: &BoneWeights) -> ([u16; 4], [u8; 4]) {
     let mut slots: Vec<(u16, u8)> = w.joints.iter().copied().zip(w.weights).collect();
     slots.sort_by_key(|s| std::cmp::Reverse(s.1));
     let kept = &slots[..4];

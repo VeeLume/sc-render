@@ -4,12 +4,14 @@
 
 mod catalog;
 mod face;
+mod face_motion;
 mod locations;
 mod look;
 mod motions;
 mod ships;
 
 pub use catalog::{Body, Catalog, ChildSpec, FALLBACK, InventoryNode, ItemSummary, TryOn};
+pub use face_motion::{FaceRig, face_motion};
 pub use locations::{location, locations};
 pub use look::{CharacterFile, CharacterLook, character_files};
 pub use motions::motions;

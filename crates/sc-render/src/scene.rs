@@ -177,6 +177,56 @@ pub struct MeshShape {
     pub offsets: Vec<f32>,
 }
 
+/// A face animation played on a character's head, frame by frame.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FaceMotion {
+    /// The head's geometry file, lower case.
+    pub geometry: String,
+    pub fps: u32,
+    pub frames: u32,
+    /// The bones that move, by name.
+    pub bones: Vec<String>,
+    /// Where each is at rest, in the head's own space.
+    pub places: Vec<[f32; 3]>,
+    /// How far each has moved from there and turned about itself, what it
+    /// hangs on included: position and rotation `(x, y, z, w)` along the axes
+    /// of the head's space, bone after bone, frame after frame.
+    pub moves: Vec<f32>,
+    /// What else changes the head's surface, before its bones move it.
+    pub shapes: Vec<FaceShape>,
+    /// How far each shape is on, frame after frame.
+    pub weights: Vec<f32>,
+    pub skin: FaceSkin,
+}
+
+/// Which of the bones that move a head's vertices follow, in vertex order: one
+/// entry for each vertex and bone. A renderer needs it to know where the
+/// surface ends up. A GPU takes a vertex's strongest four bones of up to eight,
+/// which at the fold of an eyelid is off by millimetres, and it turns the
+/// normals with the bones, which is wrong where bones slide apart.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FaceSkin {
+    pub vertices: Vec<u32>,
+    /// Indices into [`FaceMotion::bones`].
+    pub bones: Vec<u32>,
+    /// The weight in the file, 0 to 1.
+    pub whole: Vec<f32>,
+    /// The weight on the GPU.
+    pub kept: Vec<f32>,
+}
+
+/// A change of a mesh's surface.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FaceShape {
+    /// The vertices that move, in file order.
+    pub vertices: Vec<u32>,
+    /// Metres each of them moves: x, y, z.
+    pub offsets: Vec<f32>,
+}
+
 /// A pose: the orientation offset on top of the default (90, 0, 0), and a
 /// viewing elevation that turns the posed item about the screen's horizontal
 /// axis (a pitch in the offset would make the item lean instead).

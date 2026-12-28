@@ -200,6 +200,18 @@ async characterLook(path: string) : Promise<Result<CharacterLook, string>> {
 }
 },
 /**
+ * The game's face animation `clip` on the head `geometry` (its `.skin`), with
+ * the face of the saved character `file` (`.chf`).
+ */
+async faceMotion(geometry: string, clip: string, file: string | null) : Promise<Result<FaceMotion, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("face_motion", { geometry, clip, file }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The locations a ship can be shown in: id and label.
  */
 async listLocations() : Promise<Result<([string, string])[], string>> {
@@ -334,6 +346,68 @@ direction: [number, number, number];
  * Hull surface to the component's centre, m.
  */
 depth: number; part: string | null }
+/**
+ * A face animation played on a character's head, frame by frame.
+ */
+export type FaceMotion = { 
+/**
+ * The head's geometry file, lower case.
+ */
+geometry: string; fps: number; frames: number; 
+/**
+ * The bones that move, by name.
+ */
+bones: string[]; 
+/**
+ * Where each is at rest, in the head's own space.
+ */
+places: ([number, number, number])[]; 
+/**
+ * How far each has moved from there and turned about itself, what it
+ * hangs on included: position and rotation `(x, y, z, w)` along the axes
+ * of the head's space, bone after bone, frame after frame.
+ */
+moves: number[]; 
+/**
+ * What else changes the head's surface, before its bones move it.
+ */
+shapes: FaceShape[]; 
+/**
+ * How far each shape is on, frame after frame.
+ */
+weights: number[]; skin: FaceSkin }
+/**
+ * A change of a mesh's surface.
+ */
+export type FaceShape = { 
+/**
+ * The vertices that move, in file order.
+ */
+vertices: number[]; 
+/**
+ * Metres each of them moves: x, y, z.
+ */
+offsets: number[] }
+/**
+ * Which of the bones that move a head's vertices follow, in vertex order: one
+ * entry for each vertex and bone. A renderer needs it to know where the
+ * surface ends up. A GPU takes a vertex's strongest four bones of up to eight,
+ * which at the fold of an eyelid is off by millimetres, and it turns the
+ * normals with the bones, which is wrong where bones slide apart.
+ */
+export type FaceSkin = { vertices: number[]; 
+/**
+ * Indices into [`FaceMotion::bones`].
+ */
+bones: number[]; 
+/**
+ * The weight in the file, 0 to 1.
+ */
+whole: number[]; 
+/**
+ * The weight on the GPU.
+ */
+kept: number[] }
 export type Format = "webp" | "gif" | "apng" | "jxl"
 /**
  * A ship's stock loadout, drawable, with its damage tooling. Positions are

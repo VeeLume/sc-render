@@ -1,9 +1,10 @@
 // Who stands in the lab and what they wear, for every page that shows a
 // figure: dressed on one, they are dressed on the others.
 import { SvelteSet } from 'svelte/reactivity';
-import type { Looks, SceneItem } from '@veelume/sc-render';
+import type { FaceMotion, Looks, SceneItem } from '@veelume/sc-render';
 import { commands, type Body, type CharacterFile, type ChildSpec, type InventoryNode, type ItemSummary } from '$lib/bindings';
 import { answer } from './drawing.svelte';
+import { faceClipOf, headOf } from './face';
 import { attached, everything } from './inventory';
 import { slotOf } from './slots';
 import { storedChoice, storedText } from './stored.svelte';
@@ -145,6 +146,17 @@ class Figure {
 		if (body !== this.body) return;
 		this.clips = clips;
 		this.clipsOf = body;
+	}
+
+	/** The face that goes with an animation of the character's, on the head in `scene`; `null` if the game has none. */
+	async faceFor(motion: string, scene: SceneItem): Promise<FaceMotion | null> {
+		const geometry = this.actor && headOf(scene.root);
+		if (!geometry || !motion.endsWith('.caf')) return null;
+		await this.loadClips();
+		const clip = faceClipOf(motion);
+		if (!this.clips.includes(clip)) return null;
+		const file = this.saved.find((f) => f.name === this.look)?.path ?? null;
+		return answer(commands.faceMotion(geometry, clip, file));
 	}
 
 	/** The body's own of an animation of either body, if it has it; the ids of motions suit both. */

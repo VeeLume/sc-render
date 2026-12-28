@@ -114,6 +114,13 @@ impl App {
             }
             "location" => json_of(lab_catalog::location(assets, &arg::<String>(args, "id")?))?,
             "list_motions" => json!(lab_catalog::motions(assets, body(args)?)),
+            "face_motion" => {
+                let head: String = arg(args, "geometry")?;
+                let clip: String = arg(args, "clip")?;
+                let file: Option<PathBuf> = arg(args, "file")?;
+                let face = lab_catalog::face_motion(assets, &head, &clip, file.as_deref());
+                json_of(face)?
+            }
             "list_character_files" => json_of(lab_catalog::character_files())?,
             "clip_frames" => {
                 let png: Vec<String> = arg(args, "png")?;
