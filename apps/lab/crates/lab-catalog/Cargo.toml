@@ -16,6 +16,8 @@ sc-weapons = { workspace = true }
 sc-render = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The catalog kept on disk; already in the tree through sc-holotable.
+rmp-serde = "1"
 thiserror = { workspace = true }
 specta = { workspace = true, optional = true }
 # Saved characters (`.chf`) and face shapes (`.dna`); MIT, pinned to a commit.

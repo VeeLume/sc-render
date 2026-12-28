@@ -38,7 +38,10 @@ struct App {
     prefix: String,
     host: String,
     pages: PathBuf,
+    archive: PathBuf,
     cache: PathBuf,
+    /// Where the catalog is kept, over changes to this program.
+    kept: PathBuf,
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -59,12 +62,13 @@ fn body(args: &Value) -> Answer<Body> {
 }
 
 impl App {
-    /// Most of a minute to build: only what the cache cannot answer asks for it.
+    /// Most of a minute the first time after a game update, then a second or
+    /// two: only what the cache cannot answer asks for it.
     fn catalog(&self) -> Answer<&Catalog> {
         let build = || {
             let t = Instant::now();
-            let c = Catalog::load(&self.assets).map_err(text);
-            eprintln!("catalog built in {:.0?}", t.elapsed());
+            let c = Catalog::load_kept(&self.assets, &self.archive, &self.kept).map_err(text);
+            eprintln!("catalog there in {:.1?}", t.elapsed());
             c
         };
         self.catalog
@@ -162,7 +166,8 @@ impl App {
         match name {
             "search_items" => {
                 let words: String = arg(args, "query")?;
-                Ok(json!(self.catalog()?.search(&words, 200)))
+                let limit: Option<usize> = arg(args, "limit")?;
+                Ok(json!(self.catalog()?.search(&words, limit.unwrap_or(200))))
             }
             "item_scene" => {
                 let children: Option<Vec<ChildSpec>> = arg(args, "children")?;
@@ -287,6 +292,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         host: format!("127.0.0.1:{port}"),
         pages: pages.clone(),
         cache: cache_for(cache, &archive)?,
+        kept: cache.clone(),
+        archive,
     };
     println!("{}", json!({ "port": port, "token": token }));
     std::thread::spawn(|| {

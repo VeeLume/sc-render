@@ -140,6 +140,7 @@ pub struct ExposureDirection {
 }
 
 /// The ship data, built with the catalog.
+#[derive(Serialize, Deserialize)]
 pub struct Hangar {
     vehicles: Vehicles,
     components: ShipComponents,
@@ -147,6 +148,7 @@ pub struct Hangar {
     paths: GeometryPaths,
     weapons: Vec<ShipWeapon>,
     labels: HashMap<Guid, String>,
+    #[serde(skip)]
     prepared: Mutex<HashMap<Guid, Arc<Prepared>>>,
 }
 

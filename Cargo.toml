@@ -38,6 +38,10 @@ opt-level = 2
 [profile.dev.package.sc-render]
 opt-level = 3
 
+# Reading the kept catalog back is this crate's code: 100 MB of it.
+[profile.dev.package.lab-catalog]
+opt-level = 2
+
 [profile.release]
 codegen-units = 1
 lto = true

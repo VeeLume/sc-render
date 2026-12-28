@@ -7,7 +7,8 @@ import { attached, everything } from '../inventory';
 import { INVENTORY_LIGHT } from '../light';
 import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
 import { FORMATS, TARGETS, type ClipFormat } from '../clips/targets';
-import { base64 } from './pictures';
+import { clipName, find, movesBody } from './find';
+import { base64, sheet } from './pictures';
 import { poseEdit, type Pose, type Rest } from './pose';
 import { sphere } from './spheres';
 
@@ -323,6 +324,70 @@ export class Artist {
 			if (e instanceof Missing) return { skipped: e.message, errors: [] };
 			throw e;
 		}
+	}
+
+	/**
+	 * Pictures of the animations and items that have the words, to choose from:
+	 * three moments of each clip, played by the figure of `k`. `paths` are what a
+	 * case takes as `motion`, `items` as `hold` or `worn`.
+	 */
+	async find(query: string, k: Case = {}, { limit = 12, each = false, only }: { limit?: number; each?: boolean; only?: 'motions' | 'items' } = {}) {
+		const body = k.body ?? 'Female';
+		const sections: { heading: string; png: string; lines: string[] }[] = [];
+		const more = (found: number, shown: number) => (found > shown ? `, ${shown} of ${found}` : '');
+		if (only !== 'items') {
+			const all = (await this.host.command<string[]>('list_motions', { body })).filter(movesBody);
+			const found = find(all, query, clipName, (p) => p.slice(p.indexOf('#') + 1), each);
+			const shown = found.slice(0, limit);
+			if (shown.length) sections.push({ heading: `${query}: animations${more(found.length, shown.length)}`, ...(await this.moments(shown, k)) });
+		}
+		if (only !== 'motions') {
+			const all = await this.host.command<ItemSummary[]>('search_items', { query, limit: 5000 });
+			const found = find(all, query, (i) => i.record, (i) => i.label, each);
+			const cells: { label: string; png?: string }[] = [];
+			const lines: string[] = [];
+			for (const { what, alike } of found) {
+				if (cells.length === limit) break;
+				// Some have no model, or an empty one.
+				const png = await this.shot({ item: what.guid, body, size: [240, 240] }).then((s) => (s.stats?.triangles ? s.png : null), () => null);
+				if (!png) continue;
+				cells.push({ label: `${cells.length + 1}  ${/^<=/.test(what.label) ? what.record : what.label}`, png });
+				lines.push(`${String(cells.length).padStart(3)}  ${what.record}  "${what.label}", ${what.kind}${alike ? `, ${alike} more like it` : ''}`);
+			}
+			if (cells.length) sections.push({ heading: `${query}: items${more(found.length, cells.length)}`, png: await sheet(cells, 8, 240), lines });
+		}
+		return sections;
+	}
+
+	private async moments(clips: { what: string; alike: number }[], k: Case) {
+		// Room for raised arms, and below the floor: who sits has the seat there.
+		const [width, height] = [160, 240];
+		const { view } = await this.showCell({ figure: 'mannequin', zoom: 0.95, ...k, size: [width, height], motion: undefined }, []);
+		// All at once: reading them is most of the wait.
+		const lengths = await Promise.all(clips.map(({ what }) => view.durationOf(what).catch(() => null)));
+		const cells: { label: string; png?: string }[] = [];
+		const lines: string[] = [];
+		for (const [i, { what, alike }] of clips.entries()) {
+			const [n, length] = [i + 1, lengths[i]];
+			const like = alike ? `, ${alike} more like it` : '';
+			lines.push(`${String(n).padStart(3)}  ${what}  ${length === null ? 'cannot be read' : length ? `${length.toFixed(1)} s` : 'a pose'}${like}`);
+			if (length === null) {
+				cells.push({ label: `${n}  ${clipName(what)}` });
+				continue;
+			}
+			await view.play(what);
+			const strip = document.createElement('canvas');
+			Object.assign(strip, { width: width * 3, height });
+			const g = strip.getContext('2d')!;
+			for (const [at, part] of (length ? [0.15, 0.5, 0.85] : [0]).entries()) {
+				view.hold(length * part);
+				view.render();
+				g.drawImage(view.canvas, at * width, 0, width, height);
+			}
+			cells.push({ label: `${n}  ${clipName(what)}  ${length ? `${length.toFixed(1)} s` : 'a pose'}`, png: base64(strip) });
+		}
+		await view.play(null);
+		return { png: await sheet(cells, 4, width * 3), lines };
 	}
 
 	/** The case's `clip` as a file in base64, and what it came to. */

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import * as sc from '@veelume/sc-render';
 import { Artist, nameOf } from '../../src/lib/checks/draw';
-import { diff, sheet } from '../../src/lib/checks/pictures';
+import { diff, sheet, stack } from '../../src/lib/checks/pictures';
 import { SPHERES, madeUp } from '../../src/lib/checks/spheres';
 import type { ClipEncoder } from '../../src/lib/clips/make';
 import { command, source } from './source';
@@ -36,9 +36,11 @@ function graphics(): string {
 const lab = {
 	shot: artist.shot.bind(artist),
 	clip: (k: Parameters<Artist['clip']>[0]) => artist.clip(k, encoder),
+	find: artist.find.bind(artist),
 	nameOf,
 	diff,
 	sheet,
+	stack,
 	graphics,
 	spheres: SPHERES,
 	// For scripts (`render.mjs script`).

@@ -10,6 +10,7 @@ const USAGE = `render.mjs shot '<case>' <out.png>        one picture; the case a
 render.mjs clip '<case>' <out.webp>      a figure's animations as a file; the case has a "clip"
 render.mjs run <cases> [<folder>]        every case of cases/<cases>.json or of a file
 render.mjs check [<folder>]              made-up spheres, one per kind of material: no game needed
+render.mjs find '<words>, <words>' [<out.png>]  what the game has, to choose from: animations and items with these words
 render.mjs script <file.mjs> [...]       its default export gets { run, send, logs, args }; run(fn, ...) runs in the page
 
 --against <commit or folder>             run, check: compare with that commit's renderer, or with pictures made before
@@ -17,6 +18,9 @@ render.mjs script <file.mjs> [...]       its default export gets { run, send, lo
 --tolerance <n>                          how far apart of 255 still counts as equal (2)
 --browser edge|chrome|webview2|<path>    (edge)
 --angle d3d11|swiftshader                swiftshader draws without a graphics card (d3d11)
+--limit <n>  --each                      find: this many of a kind (12); variants one by one, not as one
+--only motions|items  --body Male        find
+--figure character                       find: the player's own instead of a mannequin
 --release                                Rust as a host ships it, to judge its times
 
 A commit's scenes come from this tree's Rust code: to compare that, make the pictures before the change.`;
@@ -39,6 +43,11 @@ const tolerance = Number(option('tolerance', 2));
 const browserName = option('browser', 'edge');
 const angle = option('angle', 'd3d11');
 const release = args.includes('--release') && args.splice(args.indexOf('--release'), 1).length > 0;
+const limit = Number(option('limit', 12));
+const only = option('only');
+const bodyOf = option('body', 'Female');
+const figure = option('figure', 'mannequin');
+const each = args.includes('--each') && args.splice(args.indexOf('--each'), 1).length > 0;
 const [verb, ...rest] = args;
 
 /** The page with the package's source of `commit`, or of the working tree. */
@@ -175,7 +184,7 @@ async function runCases(browser, page, address, cases, folder) {
 }
 
 async function main() {
-	const known = { shot: 2, clip: 2, run: 1, check: 0, script: 1 };
+	const known = { shot: 2, clip: 2, run: 1, check: 0, find: 1, script: 1 };
 	if (!(verb in known) || rest.length < known[verb]) {
 		console.log(USAGE);
 		process.exitCode = 2;
@@ -212,6 +221,20 @@ async function main() {
 			console.log(JSON.stringify(made));
 			for (const l of log) console.log(`  ${l}`);
 			if (!made.fits) process.exitCode = 1;
+		} else if (verb === 'find') {
+			const sections = [];
+			for (const words of rest[0].split(',').map((w) => w.trim()).filter(Boolean)) {
+				const found = await page.run((w, k, o) => lab.find(w, k, o), words, { body: bodyOf, figure }, { limit, each, only });
+				if (!found.length) console.log(`\n${words}: nothing`);
+				for (const { heading, lines } of found) console.log(`\n${heading}\n${lines.join('\n')}`);
+				sections.push(...found);
+			}
+			if (sections.length) {
+				const out = resolve(rest[1] ?? join(WORK, 'find', `${rest[0].replace(/[^A-Za-z0-9]+/g, '-')}.png`));
+				mkdirSync(dirname(out), { recursive: true });
+				writeFileSync(out, bytes(await page.run((s) => lab.stack(s), sections.map(({ heading, png }) => ({ heading, png })))));
+				console.log(`\n${out}`);
+			} else process.exitCode = 1;
 		} else if (madeUp) {
 			const cases = (await page.run(() => lab.spheres)).map((sphere) => ({ sphere, size: [400, 400] }));
 			await runCases(browser, page, address, cases, resolve(rest[0] ?? join(WORK, 'check')));

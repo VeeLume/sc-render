@@ -26,7 +26,8 @@ Nothing else has to be installed: every encoder is built with the lab or part of
   and lowers quality and frame rate until the file fits.
 - **Ships**: a ship with its loadout and interior; the Damage tab shoots at it.
 - **Checks**: the cases of `render/cases` drawn in WebView2 and laid beside the pictures kept from
-  before. Without a window: `just render`.
+  before. Without a window: `just render`, which also finds
+  animations and items to choose from (`just render find`).
 
 ## Layout
 

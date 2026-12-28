@@ -2314,6 +2314,7 @@ dependencies = [
 name = "lab-catalog"
 version = "0.1.0"
 dependencies = [
+ "rmp-serde",
  "sc-discovery",
  "sc-extract",
  "sc-items",

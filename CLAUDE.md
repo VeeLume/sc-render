@@ -181,6 +181,7 @@ just render check                                 # made-up spheres, no game nee
 just render run figures --against HEAD            # cases/figures.json, this tree beside the last commit
 just render shot '{"figure":"character","stage":"Dark bay","size":[1280,720]}' target/a.png
 just render clip '{"figure":"character","clip":{"steps":[{"clip":"idle","length":2}]}}' target/a.webp
+just render find "facepalm, medpen inject, mug"    # a sheet of animations and items with these words
 just render script some.mjs                       # a script of your own against the page
 ```
 
@@ -191,8 +192,12 @@ takes its TypeScript only; for a change in Rust, `run` before it and compare wit
 To compare times, run a case with `frames` with and without `--of HEAD`, one right after the other:
 times from an earlier hour say how busy the computer was. `--release` builds the Rust side as a host
 ships it; judge loading times only with that.
-Answers of the catalog are kept until the game or `lab-serve` changes; the first run after that
-takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
+For a picture of one's own start with `find`: it prints, by the sheet's numbers, what a case takes as
+`motion`, `hold` and `worn`. A helmet needs a suit under it: name an undersuit too, or the figure
+gets the mannequin's grey one.
+Answers of the catalog are kept until the game or `lab-serve` changes, and the catalog itself
+(`Catalog::load_kept`, 2 s to read) until the game, `lab-catalog/src` or `Cargo.lock` does; the first
+run after that takes a minute longer. It does not cover the lab's pages, the Tauri commands, WebView2's shared
 buffers, `window_shown` or the mouse: those still need `just dev`; its Checks page covers the
 commands and the buffers.
 

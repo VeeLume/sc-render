@@ -18,6 +18,24 @@ function canvas(width: number, height: number) {
 	return { c, g: c.getContext('2d')! };
 }
 
+/** Sheets one below the other, each under its heading. */
+export async function stack(sheets: { heading: string; png: string }[]): Promise<string> {
+	const line = 34;
+	const drawn = await Promise.all(sheets.map(async ({ heading, png }) => ({ heading, img: await image(png) })));
+	const { c, g } = canvas(Math.max(...drawn.map(({ img }) => img.width)), drawn.reduce((h, { img }) => h + img.height + line, 0));
+	g.fillStyle = '#1e2228';
+	g.fillRect(0, 0, c.width, c.height);
+	g.fillStyle = '#ffd27a';
+	g.font = 'bold 18px sans-serif';
+	let y = 0;
+	for (const { heading, img } of drawn) {
+		g.fillText(heading, 6, y + 24);
+		g.drawImage(img, 0, y + line);
+		y += img.height + line;
+	}
+	return base64(c);
+}
+
 export const base64 = (c: HTMLCanvasElement) => c.toDataURL('image/png').split(',')[1];
 
 /** A few pixels on edges differ from one run to the next on the same card. */
@@ -49,9 +67,9 @@ export async function diff(before: string, after: string, tolerance: number) {
 	return { equal: share < NOISE, same: max === 0, over: +(share * 100).toFixed(3), max, picture: base64(c) };
 }
 
-/** Pictures under their labels, `columns` to a row; a cell without one stays empty. */
-export async function sheet(cells: { label: string; png?: string }[], columns: number): Promise<string> {
-	const [width, line] = [360, 20];
+/** Pictures under their labels, `columns` to a row, each `width` wide; a cell without one stays empty. */
+export async function sheet(cells: { label: string; png?: string }[], columns: number, width = 360): Promise<string> {
+	const line = 20;
 	const drawn = await Promise.all(cells.map(async ({ label, png }) => ({ label, img: png ? await image(png) : null })));
 	const height = (img: ImageBitmap | null) => (img ? Math.round((img.height * width) / img.width) : 0);
 	const rows = Array.from({ length: Math.ceil(cells.length / columns) }, (_, r) => drawn.slice(r * columns, (r + 1) * columns));

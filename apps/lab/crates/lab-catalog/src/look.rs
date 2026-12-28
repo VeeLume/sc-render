@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use sc_extract::{Datacore, Guid, svarog_datacore};
@@ -83,6 +83,7 @@ const COLOR_PARAMS: &[(&str, &str)] = &[
 
 /// The material and texture files a saved character names by id: the
 /// `materialLookupTable` of the customizer's `SCharacterGenerationParams`.
+#[derive(Serialize, Deserialize)]
 pub(crate) struct LookFiles(HashMap<Guid, String>);
 
 impl LookFiles {
