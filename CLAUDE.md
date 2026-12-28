@@ -118,6 +118,15 @@ Nothing here may ship game data: every asset is read from the local install at r
   nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. The
   expressions are fits by hand: the game's `_face.caf` clips move no bones, they drive its expression rig
   (`.dna`), which nothing here reads. Examples: `cases/poses.json`.
+- **Bones between the joints** (`muscles.ts`): `…_def` (muscles) and `…_Start_sIk1` (twist at wrist,
+  ankle, shoulder and hip) carry the skin, and only the game's clips move them: no file has a rule. After
+  `body` they go along with what it changed; one it moved itself, or whose joints stayed, is left alone.
+  The table (`muscle-fit.ts`) is generated from the clips, for each body:
+  `cargo run -p lab-catalog --example muscle_fit -- packages/sc-render/src/muscle-fit.ts`. Without them the
+  skin is 1 to 3 cm off (6 at worst), with them mostly under 0.5. That is not what makes legs bent by hand
+  look wrong at the hip: the stand has its thighs 6 degrees back, and who sits tips the pelvis back and
+  bends the spine forward. `Hips` 10, `Spine` and `Spine1` -10 each, `LeftUpLeg` and `RightUpLeg` 67 comes
+  out as the game's sitting clips.
 - **Looking at the viewer** (`SceneItem.look`, `gaze.ts`, `Cell.lookAtViewer`): a character's head
   and eyes follow the camera, on top of any motion; a mannequin's never do. Neck and head are turned
   by the game's own look poses, `nw_neck_only_lookposes.aim`: a `.caf` under other chunk ids

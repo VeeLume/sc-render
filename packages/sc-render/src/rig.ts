@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { type Angles, Gaze, JOINTS, LookPoses, headShare } from './gaze';
 import { Library, type MotionChain, type MotionData } from './library';
+import { Muscles } from './muscles';
 import type { BoneInfo, ScenePart } from './types';
 
 const DEG = Math.PI / 180;
@@ -11,7 +12,8 @@ export interface PoseEdit {
 	/**
 	 * Changes a pose in place: `bones` has every bone of the skeleton by
 	 * lower-case name (model space, metres, +Z up, facing +Y), `parents` what
-	 * each hangs from.
+	 * each hangs from. The bones between the joints, which carry the skin,
+	 * follow by themselves unless it moves them (`muscles.ts`).
 	 */
 	body?(bones: Map<string, THREE.Matrix4>, parents: Map<string, string | null>): void;
 	/**
@@ -55,6 +57,8 @@ export class CharacterRig {
 	private readonly onNeck = new Map<string, (typeof JOINTS)[number]>();
 	/** Where the head faces over a whole motion (`null`: the still pose). */
 	private readonly facing = new Map<MotionData | null, Angles>();
+	/** Lets the bones between the joints follow `edit`. */
+	private muscles: Muscles | null = null;
 	/** The caller's own changes to every pose, before the head turns to a viewer. */
 	edit: PoseEdit | null = null;
 	/** Skinned meshes bind to the posed skeleton (character renders only). */
@@ -200,7 +204,12 @@ export class CharacterRig {
 		}
 		if (this.edit) {
 			for (const [bone, still] of this.posedBase) if (!moved.has(bone)) moved.set(bone, still.clone());
-			this.edit.body?.(moved, new Map([...this.base].map(([bone, b]) => [bone, b.parent])));
+			if (this.edit.body) {
+				this.muscles ??= new Muscles(this.root.skeleton!, this.base);
+				const before = this.muscles.before(moved);
+				this.edit.body(moved, new Map([...this.base].map(([bone, b]) => [bone, b.parent])));
+				this.muscles.follow(moved, before);
+			}
 		}
 		const at = (bone: string) => moved.get(bone) ?? this.posedBase.get(bone)!;
 		let arrived = true;
