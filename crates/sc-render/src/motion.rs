@@ -208,6 +208,33 @@ pub(crate) fn sample(skeleton: &Skeleton, layers: &Layers) -> Motion {
     }
 }
 
+/// Some moments of one clip, spread evenly: at most `most`, about `apart` seconds
+/// from each other. The seconds are those at which [`sample`] has them.
+pub(crate) fn moments(
+    skeleton: &Skeleton,
+    layers: &Layers,
+    apart: f32,
+    most: usize,
+) -> (Vec<f32>, Motion) {
+    let count = ((layers.total / apart).ceil() as usize).clamp(1, most.max(1));
+    let mut pose = Pose::new(skeleton);
+    let (mut seconds, mut data) = (Vec::with_capacity(count), Vec::new());
+    for i in 0..count {
+        let at = (i as f32 + 0.5) / count as f32;
+        let at = if layers.total == 0.0 { 0.0 } else { at };
+        let gone = layers.apply(&mut pose, at);
+        push(&mut data, &pose, gone);
+        seconds.push(at * layers.total);
+    }
+    let motion = Motion {
+        fps: 0,
+        frames: count as u32,
+        bones: skeleton.bones.len() as u32,
+        data,
+    };
+    (seconds, motion)
+}
+
 /// When a step of a chain plays.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Span {

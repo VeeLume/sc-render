@@ -196,6 +196,18 @@ impl Assets {
         Ok(motion::sample(&s, &self.layers(&s, skeleton, clip, over)?))
     }
 
+    /// To look through many animations of a skeleton: each file is read once,
+    /// and only some moments of its clips are worked out.
+    pub fn motion_reader(&self, skeleton: &str) -> Result<MotionReader<'_>> {
+        let clip = |path: Option<&str>| path.map(|p| self.clip(p)).transpose();
+        Ok(MotionReader {
+            assets: self,
+            stance: clip(scene::standing_clip(skeleton))?,
+            idle: clip(scene::idle_clip(skeleton))?,
+            skeleton: sc_extract::Skeleton::read(&self.source, skeleton)?,
+        })
+    }
+
     /// Animations one after the other on a skeleton, each fading into the next;
     /// with `looped` the last into the first, so that the whole goes round
     /// without a jump. Each is laid over the others as in [`Self::motion`].
@@ -285,6 +297,53 @@ impl Assets {
     pub fn hue_lut(&self) -> Result<Volume> {
         let bytes = self.source.read(HUE_LUT)?;
         texture::decode_volume(&bytes)
+    }
+}
+
+/// What [`Assets::motion`] lays a clip over, read once for many of them.
+pub struct MotionReader<'a> {
+    assets: &'a Assets,
+    skeleton: sc_extract::Skeleton,
+    stance: Option<sc_extract::AnimationClip>,
+    idle: Option<sc_extract::AnimationClip>,
+}
+
+/// Some moments of an animation, from [`MotionReader::moments`].
+pub struct Moments {
+    /// The clip's name in its file.
+    pub clip: String,
+    /// When each is, in [`Assets::motion`] of the same clip.
+    pub seconds: Vec<f32>,
+    /// One frame for each; it has no pace.
+    pub poses: Motion,
+}
+
+impl MotionReader<'_> {
+    /// Its bones are in the order the poses have them.
+    pub fn skeleton(&self) -> &sc_extract::Skeleton {
+        &self.skeleton
+    }
+
+    /// At most `most` moments of each clip in a `.caf` or `.dba`, about `apart` seconds from each other.
+    pub fn moments(&self, file: &str, apart: f32, most: usize) -> Result<Vec<Moments>> {
+        let clips = sc_extract::AnimationClips::read(&self.assets.source, file)?.clips;
+        let read = |clip: sc_extract::AnimationClip| {
+            let name = clip.name.clone();
+            let (base, top) = match &self.idle {
+                Some(idle) if motion::is_partial(&clip, &self.skeleton) => {
+                    (idle.clone(), Some(clip))
+                }
+                _ => (clip, None),
+            };
+            let layers = motion::Layers::new(&self.skeleton, self.stance.clone(), base, top);
+            let (seconds, poses) = motion::moments(&self.skeleton, &layers, apart, most);
+            Moments {
+                clip: name,
+                seconds,
+                poses,
+            }
+        };
+        Ok(clips.into_iter().map(read).collect())
     }
 }
 

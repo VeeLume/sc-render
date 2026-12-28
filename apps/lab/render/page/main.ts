@@ -6,10 +6,11 @@ import { Artist, nameOf } from '../../src/lib/checks/draw';
 import { diff, sheet, stack } from '../../src/lib/checks/pictures';
 import { SPHERES, madeUp } from '../../src/lib/checks/spheres';
 import type { ClipEncoder } from '../../src/lib/clips/make';
-import { command, source } from './source';
+import { command, described, source } from './source';
 
 const artist = new Artist({
 	command,
+	poses: (body) => described('pose_index', { body }),
 	source: new URLSearchParams(location.search).has('spheres') ? madeUp : source,
 	canvas() {
 		const c = document.createElement('canvas');
@@ -38,6 +39,8 @@ const lab = {
 	clip: (k: Parameters<Artist['clip']>[0]) => artist.clip(k, encoder),
 	views: artist.views.bind(artist),
 	find: artist.find.bind(artist),
+	clothes: artist.clothes.bind(artist),
+	poses: artist.poses.bind(artist),
 	nameOf,
 	diff,
 	sheet,

@@ -24,6 +24,13 @@ function fit(words: string[], name: string, around: string): number | null {
 	return sum;
 }
 
+/** Whether a name has all the words, or something that starts with or has them. */
+export const fits = (words: string[], name: string) => fit(words.flatMap(tokens), name, name) !== null || words.every((w) => name.toLowerCase().includes(w));
+
+/** What a clip's name says without the numbers of its variants. */
+export const kindOf = (path: string) => variantless(tokens(clipName(path)));
+const variantless = (own: string[]) => own.filter((t) => !VARIANT.test(t)).sort().join(' ');
+
 export interface Found<T> {
 	what: T;
 	/** Others that differ only in their number, colour or the like. */
@@ -51,7 +58,7 @@ export function find<T>(all: T[], query: string, name: (x: T) => string, around:
 	hits.sort((a, b) => a.order - b.order || a.n.length - b.n.length || (a.n < b.n ? -1 : 1));
 	const kinds = new Map<string, Found<T>>();
 	for (const { what, n, own } of hits) {
-		const kind = each ? n : own.filter((t) => !VARIANT.test(t)).sort().join(' ');
+		const kind = each ? n : variantless(own);
 		const known = kinds.get(kind);
 		if (known) known.alike++;
 		else kinds.set(kind, { what, alike: 0 });

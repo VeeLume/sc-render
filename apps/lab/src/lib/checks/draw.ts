@@ -8,12 +8,14 @@ import { attached, everything } from '../inventory';
 import { INVENTORY_LIGHT } from '../light';
 import { makeClip, toBase64, type ClipEncoder } from '../clips/make';
 import { FORMATS, TARGETS, type ClipFormat } from '../clips/targets';
-import { clipName, find, movesBody } from './find';
+import { clipName, find, fits, movesBody } from './find';
 import { base64, sheet, stack } from './pictures';
 import { overbent } from './joints';
 import { poseEdit, type Pose, type Rest } from './pose';
+import { placesOf, readIndex, search, type Moment, type PoseIndex, type Search } from './poses';
 import { sphere } from './spheres';
 import { boneOf, boundsOf, middleOf, touches } from './touch';
+import { garments, slotOf } from './wardrobe';
 
 /** What to draw: an item, a figure or a ship, and how. */
 export interface Case {
@@ -111,8 +113,17 @@ export interface Host {
 	/** One of the lab's commands, by its name there. */
 	command<T>(name: string, args?: Record<string, unknown>): Promise<T>;
 	source: sc.RenderSource;
+	/** Where the body is in all its animations; only `lab-serve` has it. */
+	poses?(body: 'Female' | 'Male'): Promise<{ info: Parameters<typeof readIndex>[0]; buffer: ArrayBuffer }>;
 	/** Puts a new canvas on the page: a disposed view's has lost its context. */
 	canvas(): HTMLCanvasElement;
+}
+
+/** A sheet to choose from: `lines` say by its numbers what a case takes. */
+export interface Choice {
+	heading: string;
+	png: string;
+	lines: string[];
 }
 
 /** What a case needs and this machine does not have. */
@@ -220,7 +231,7 @@ export class Artist {
 		return hit.guid;
 	}
 
-	private async sceneOf(k: Case, shape: number, log: string[], notes: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks; file?: string }> {
+	private async sceneOf(k: Case, shape: number, log: string[], notes: string[]): Promise<{ scene: sc.SceneItem; looks?: sc.Looks; file?: string; left_out?: string[] }> {
 		const body = k.body ?? 'Female';
 		if (k.sphere) return { scene: sphere(k.sphere) };
 		if (k.item) return { scene: await this.host.command('item_scene', { guid: await this.guidOf(k.item), body }) };
@@ -259,7 +270,7 @@ export class Artist {
 			});
 		}));
 		// As wide as the canvas allows, within what suits a figure.
-		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks, file: saved };
+		return { scene: { ...scene, aspect: Math.min(3 / 4, Math.max(0.35, shape)) }, looks, file: saved, left_out };
 	}
 
 	/** Where the bones of a figure's head are at rest. */
@@ -286,7 +297,7 @@ export class Artist {
 		const [width, height] = k.size ?? [800, 800];
 		const stage = k.stage ? sc.STAGES.find((s) => s.name.toLowerCase().includes(k.stage!.toLowerCase())) : null;
 		if (stage === undefined) throw new Error(`no stage: ${k.stage}`);
-		const { scene, looks, file } = await this.sceneOf(k, width / height, log, notes);
+		const { scene, looks, file, left_out = [] } = await this.sceneOf(k, width / height, log, notes);
 		const face = await this.faceMotion(k, scene, file);
 		const view = (this.cell ??= new sc.Cell(this.host.canvas(), this.host.source));
 		view.lookAtViewer(k.look ?? true);
@@ -313,7 +324,7 @@ export class Artist {
 		notes.push(...short);
 		if (k.pose && view.bones) notes.push(...overbent(view.bones(), scene.root.skeleton ?? ''));
 		if (k.touch) notes.push(...touches(view.figure!, view.bones(), (k.hold ?? []).map((h) => h.item), k.touch));
-		return { view, picture: captioned(k.capture ? view.capture(k.capture) : view.canvas, k.caption) };
+		return { view, left_out, picture: captioned(k.capture ? view.capture(k.capture) : view.canvas, k.caption) };
 	}
 
 	private async showShip(k: Case, log: string[]) {
@@ -438,6 +449,94 @@ export class Artist {
 			if (cells.length) sections.push({ heading: `${query}: items${more(found.length, cells.length)}`, png: await sheet(cells, 8, 240), lines });
 		}
 		return sections;
+	}
+
+	/**
+	 * What there is to wear for a part of the body, on the figure of `k` over
+	 * what that wears. The lines have what a case takes as `worn`.
+	 */
+	async clothes(slot: string, words: string, k: Case = {}, { limit = 48, page = 1, each = false } = {}): Promise<Choice | null> {
+		const { kind: _, ...look } = slotOf(slot);
+		const all = garments(await this.host.command<ItemSummary[]>('search_items', { query: '_', limit: 1e6 }), slotOf(slot), words, each);
+		const cells: { label: string; png: string }[] = [];
+		const lines: string[] = [];
+		let without = 0;
+		for (const { what, alike } of all.slice((page - 1) * limit, page * limit)) {
+			const worn = [...(look.with ?? []), ...(k.worn ?? []), what.guid];
+			const { view, left } = await this.showCell({ figure: 'mannequin', ...k, size: [200, 240], worn, pose: {} }, []).then(
+				({ view, left_out }) => ({ view, left: left_out.includes(what.guid) }),
+				(e) => {
+					if (e instanceof Missing) throw e;
+					return { view: null, left: true };
+				}
+			);
+			if (!view || left) {
+				without++;
+				continue;
+			}
+			view.setView({ turn: look.turn });
+			const at = look.part ? middleOf(boneOf(look.part, view.bones())!, view.bones()).add(new THREE.Vector3(0, 0, look.at)) : new THREE.Vector3(0, -(look.behind ?? 0), look.at);
+			view.closeUp(at.toArray(), look.height);
+			const label = /^<=/.test(what.label) ? what.record : what.label;
+			cells.push({ label: `${cells.length + 1}  ${label}`, png: base64(view.canvas) });
+			lines.push(`${String(cells.length).padStart(3)}  ${what.record}  "${what.label}"${alike ? `, ${alike} more cuts and colours` : ''}`);
+		}
+		if (!cells.length) return null;
+		if (without) lines.push(`     ${without} more have no model for this body or no place on it`);
+		const pages = Math.ceil(all.length / limit);
+		return { heading: `${slot}${words && `: ${words}`}, ${all.length}${pages > 1 ? `, page ${page} of ${pages}` : ''}`, png: await sheet(cells, 8, 200), lines };
+	}
+
+	private readonly indexes = new Map<string, Promise<PoseIndex>>();
+
+	private indexFor(body: 'Female' | 'Male'): Promise<PoseIndex> {
+		if (!this.host.poses) throw new Error('the pose index is only there without a window (just render poses)');
+		let index = this.indexes.get(body);
+		if (!index) this.indexes.set(body, (index = this.host.poses(body).then(({ info, buffer }) => readIndex(info, buffer))));
+		return index;
+	}
+
+	/**
+	 * Moments of the game's animations by how the body is in them: the kinds
+	 * there are, or with `like` those nearest to that case's pose. Each on the
+	 * figure of `k`, turned to face the viewer. The lines have what a case takes
+	 * as `motion` and `time`.
+	 */
+	async poses(words: string, k: Case = {}, { like, near, by, limit = 32, page = 1 }: { like?: Case; near?: string; by?: string; limit?: number; page?: number } = {}): Promise<Choice | null> {
+		const body = k.body ?? like?.body ?? 'Female';
+		const index = await this.indexFor(body);
+		const wanted: Search = { near, by, limit, from: (page - 1) * limit };
+		const asked = words.toLowerCase().split(/\s+/).filter(Boolean);
+		if (asked.length) wanted.named = (clip) => fits(asked, clip.slice(clip.indexOf('#') + 1));
+		if (like) {
+			const { view } = await this.showCell({ figure: 'mannequin', ...like, body, look: false, pose: like.pose ?? {}, size: [64, 64] }, []);
+			wanted.like = placesOf(view.bones(), index.points);
+		}
+		const { found, moments } = search(index, wanted);
+		if (!moments.length) return null;
+		const { view } = await this.showCell({ figure: 'mannequin', ...k, body, look: false, pose: {}, motion: undefined, size: [200, 260] }, []);
+		// All at once: reading them is most of the wait.
+		await Promise.all(moments.map(({ clip }) => view.durationOf(clip).catch(() => 0)));
+		const cells: { label: string; png?: string }[] = [];
+		const lines: string[] = [];
+		const add = async (m: Moment, n: number) => {
+			await view.play(m.clip);
+			view.hold(m.seconds);
+			const box = new THREE.Box3();
+			const bones = view.bones();
+			for (const p of index.points) if (bones.has(p)) box.expandByPoint(new THREE.Vector3().setFromMatrixPosition(bones.get(p)!.at));
+			const size = box.getSize(new THREE.Vector3());
+			view.setView({ turn: 20 - m.turned });
+			// The bones end before the body does.
+			view.closeUp(box.getCenter(new THREE.Vector3()).toArray(), Math.max(1.3, size.z + 0.5, Math.hypot(size.x, size.y) * 1.2 + 0.3));
+			const off = m.off === undefined ? '' : `, ${m.off.toFixed(0)} cm off`;
+			cells.push({ label: `${n}  ${clipName(m.clip)}${off}`, png: base64(view.canvas) });
+			lines.push(`${String(n).padStart(3)}  ${m.clip}  time ${m.seconds.toFixed(2)}${off}${m.alike ? `, ${m.alike} more ${like ? 'like it' : 'moments like it'}` : ''}`);
+		};
+		for (const [i, m] of moments.entries()) await add(m, i + 1);
+		await view.play(null);
+		const what = [words, near && `near ${near}`, like && `like ${like.name ?? 'the case'}`].filter(Boolean).join(', ') || 'all kinds';
+		return { heading: `poses: ${what}, of ${found} animations`, png: await sheet(cells, 8, 200), lines };
 	}
 
 	private async moments(clips: { what: string; alike: number }[], k: Case) {

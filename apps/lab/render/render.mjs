@@ -12,6 +12,8 @@ render.mjs clip '<case>' <out.webp>      a figure's animations as a file; the ca
 render.mjs run <cases> [<folder>]        every case of cases/<cases>.json or of a file
 render.mjs check [<folder>]              made-up spheres, one per kind of material: no game needed
 render.mjs find '<words>, <words>' [<out.png>]  what the game has, to choose from: animations and items with these words
+render.mjs clothes <kind> ['<words>'] [<out.png>]  what there is of hats, jackets, shoes ... worn by a figure; words as in "red bomber"
+render.mjs poses ['<words>'] [<out.png>]  the kinds of poses the game's animations have, or those --like or --near something
 render.mjs script <file.mjs> [...]       its default export gets { run, send, logs, args }; run(fn, ...) runs in the page
 
 --against <commit or folder>             run, check: compare with that commit's renderer, or with pictures made before
@@ -19,9 +21,13 @@ render.mjs script <file.mjs> [...]       its default export gets { run, send, lo
 --tolerance <n>                          how far apart of 255 still counts as equal (2)
 --browser edge|chrome|webview2|<path>    (edge)
 --angle d3d11|swiftshader                swiftshader draws without a graphics card (d3d11)
---limit <n>  --each                      find: this many of a kind (12); variants one by one, not as one
---only motions|items  --body Male        find
---figure character                       find: the player's own instead of a mannequin
+--limit <n>  --page <n>                  find, clothes, poses: this many (12, 48, 32); clothes, poses: the next ones
+--each                                   find, clothes: variants one by one, not as one
+--only motions|items                     find
+--body Male  --figure character          find, clothes, poses: the player's own instead of a mannequin
+--with '<item>, <item>'                  clothes, poses: what the figure wears besides
+--like '<case>'  --by arms|legs|upper    poses: the nearest to the case's pose, or to that part of it
+--near 'right hand, face; ...'           poses: these within 0.18 m of each other, or as many as a third word says; or 'floor'
 --release                                Rust as a host ships it, to judge its times
 
 A commit's scenes come from this tree's Rust code: to compare that, make the pictures before the change.`;
@@ -44,7 +50,12 @@ const tolerance = Number(option('tolerance', 2));
 const browserName = option('browser', 'edge');
 const angle = option('angle', 'd3d11');
 const release = args.includes('--release') && args.splice(args.indexOf('--release'), 1).length > 0;
-const limit = Number(option('limit', 12));
+const limit = Number(option('limit')) || undefined;
+const page_ = Number(option('page', 1));
+const like = option('like');
+const near = option('near');
+const by = option('by');
+const beside = option('with', '').split(',').map((w) => w.trim()).filter(Boolean);
 const only = option('only');
 const bodyOf = option('body', 'Female');
 const figure = option('figure', 'mannequin');
@@ -197,7 +208,7 @@ async function runCases(browser, page, address, cases, folder) {
 }
 
 async function main() {
-	const known = { shot: 2, views: 2, clip: 2, run: 1, check: 0, find: 1, script: 1 };
+	const known = { shot: 2, views: 2, clip: 2, run: 1, check: 0, find: 1, clothes: 1, poses: 0, script: 1 };
 	if (!(verb in known) || rest.length < known[verb]) {
 		console.log(USAGE);
 		process.exitCode = 2;
@@ -261,6 +272,24 @@ async function main() {
 				writeFileSync(out, bytes(await page.run((s) => lab.stack(s), sections.map(({ heading, png }) => ({ heading, png })))));
 				console.log(`\n${out}`);
 			} else process.exitCode = 1;
+		} else if (verb === 'clothes' || verb === 'poses') {
+			// The words may be left out.
+			const out = /\.png$/i.test(rest.at(-1) ?? '') ? rest.pop() : null;
+			const [words = '', kind = ''] = verb === 'clothes' ? [rest[1], rest[0]] : rest;
+			const k = { body: bodyOf, figure, worn: beside };
+			const made =
+				verb === 'clothes'
+					? await page.run((s, w, k, o) => lab.clothes(s, w, k, o), kind, words, k, { limit, page: page_, each })
+					: await page.run((w, k, o) => lab.poses(w, k, o), words, k, { limit, page: page_, like: like && JSON.parse(like), near, by });
+			if (made) {
+				const file = resolve(out ?? join(WORK, 'find', `${[verb, kind, words, near, by].filter(Boolean).join('-').replace(/[^A-Za-z0-9]+/g, '-')}.png`));
+				mkdirSync(dirname(file), { recursive: true });
+				writeFileSync(file, bytes(await page.run((s) => lab.stack(s), [{ heading: made.heading, png: made.png }])));
+				console.log(`\n${made.heading}\n${made.lines.join('\n')}\n\n${file}`);
+			} else {
+				console.log('nothing');
+				process.exitCode = 1;
+			}
 		} else if (madeUp) {
 			const cases = (await page.run(() => lab.spheres)).map((sphere) => ({ sphere, size: [400, 400] }));
 			await runCases(browser, page, address, cases, resolve(rest[0] ?? join(WORK, 'check')));

@@ -18,7 +18,7 @@ export async function command<T>(name: string, args: Record<string, unknown> = {
 }
 
 /** What describes its bytes and says where to fetch them. */
-async function described<Info>(name: string, args: Record<string, unknown>): Promise<{ info: Info; buffer: ArrayBuffer }> {
+export async function described<Info>(name: string, args: Record<string, unknown>): Promise<{ info: Info; buffer: ArrayBuffer }> {
 	const { info, id } = await command<{ info: Info; id: number }>(name, args);
 	return { info, buffer: await (await answer(`buffer/${id}`)).arrayBuffer() };
 }

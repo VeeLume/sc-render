@@ -118,6 +118,12 @@ Nothing here may ship game data: every asset is read from the local install at r
   `RightWeaponBone`, where the game's grips fit) and `caption`. Start from the game's clip that comes
   nearest (`list_motions`: emotes, `weapons/<item>`, `carry_lowered`) and change only what differs. These
   expressions are fits by hand, for what no face animation of the game's does. Examples: `cases/poses.json`.
+- **Choosing by look**, when no name says it: `just render poses` draws the kinds of poses all of a body's
+  animations have, `--near "right hand, face"` those with these places close to each other, `--like
+  '<case>'` the nearest to a pose, `--by arms` to its arms only. So start a pose by hand from `--like` of its
+  first draft, or of a clip and its `time`. `just render clothes jackets "red"` draws what there is to wear,
+  on the figure. Both print what a case takes. The index (`lab-catalog/src/poses.rs`) has some moments of
+  every clip, layered as they play (`Assets::motion_reader`), and is kept like the catalog.
 - **Whether a pose is right** is measured, not only looked at. `just render views` draws a figure's case from
   all sides and close up (face, hands, feet), looking everywhere at the case's own viewer. Lines with `>`
   say what the picture hides: a hand that does not get to its `to`; a joint bent further than the game's
@@ -212,6 +218,8 @@ just render shot '{"figure":"character","stage":"Dark bay","size":[1280,720]}' t
 just render clip '{"figure":"character","clip":{"steps":[{"clip":"idle","length":2}]}}' target/a.webp
 just render views '{"figure":"mannequin","pose":{"right":{"to":[0.2,0.4,1.4]}},"touch":[["right hand","head"]]}' target/a.png
 just render find "facepalm, medpen inject, mug"    # a sheet of animations and items with these words
+just render poses --near "right hand, face"        # animations by how the body is in them; or --like '<case>'
+just render clothes jackets "red"                  # what there is to wear, on a figure
 just render script some.mjs                       # a script of your own against the page
 ```
 

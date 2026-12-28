@@ -5,9 +5,11 @@
 mod catalog;
 mod face;
 mod face_motion;
+mod kept;
 mod locations;
 mod look;
 mod motions;
+mod poses;
 mod ships;
 
 pub use catalog::{Body, Catalog, ChildSpec, FALLBACK, InventoryNode, ItemSummary, TryOn};
@@ -15,6 +17,7 @@ pub use face_motion::{FaceRig, face_motion};
 pub use locations::{location, locations};
 pub use look::{CharacterFile, CharacterLook, character_files};
 pub use motions::motions;
+pub use poses::{PoseIndex, pose_index};
 pub use ships::{
     ComponentDamage, ExposureDirection, HangarShip, HullPart, ShipComponent, ShipSummary,
     ShotResult, ShotSpec, WeaponSummary,

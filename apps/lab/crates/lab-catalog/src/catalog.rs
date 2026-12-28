@@ -6,7 +6,6 @@
 //! and the names the log shows.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use sc_extract::{
@@ -136,43 +135,7 @@ impl Catalog {
     /// takes 8 seconds in an optimised build, reading it back one or two. What
     /// is kept is the game's data, so `folder` must stay on this machine.
     pub fn load_kept(assets: &Assets, archive: &Path, folder: &Path) -> Result<Self> {
-        let mut h = DefaultHasher::new();
-        archive.hash(&mut h);
-        if let Ok(m) = std::fs::metadata(archive) {
-            (m.len(), m.modified().ok()).hash(&mut h);
-        }
-        let name = format!("{:016x}-{}.catalog", h.finish(), env!("CATALOG_CODE"));
-        let file = folder.join(&name);
-        if let Ok(kept) = std::fs::read(&file)
-            && let Ok(catalog) = rmp_serde::from_slice(&kept)
-        {
-            return Ok(catalog);
-        }
-        let catalog = Self::load(assets)?;
-        if let Err(e) = catalog.keep(folder, &file) {
-            eprintln!("the catalog is not kept: {e}");
-        }
-        Ok(catalog)
-    }
-
-    fn keep(&self, folder: &Path, file: &Path) -> std::result::Result<(), String> {
-        let bytes = rmp_serde::to_vec(self).map_err(|e| e.to_string())?;
-        let write = || -> std::io::Result<()> {
-            std::fs::create_dir_all(folder)?;
-            // Whole or not at all: another process may be reading.
-            let part = file.with_extension(format!("{}.part", std::process::id()));
-            std::fs::write(&part, bytes)?;
-            std::fs::rename(&part, file)?;
-            // Those of older game builds and code; one in use stays.
-            for old in std::fs::read_dir(folder)?.flatten() {
-                let path = old.path();
-                if path.extension().is_some_and(|e| e == "catalog") && path != file {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-            Ok(())
-        };
-        write().map_err(|e| e.to_string())
+        crate::kept::kept(archive, folder, "catalog", || Self::load(assets))
     }
 
     /// Parse the DataCore and build the recipes (seconds in an optimised

@@ -119,6 +119,15 @@ impl App {
             }
             "location" => json_of(lab_catalog::location(assets, &arg::<String>(args, "id")?))?,
             "list_motions" => json!(lab_catalog::motions(assets, body(args)?)),
+            "pose_index" => {
+                let t = Instant::now();
+                let index = lab_catalog::pose_index(assets, &self.archive, &self.kept, body(args)?);
+                let index = index.map_err(text)?;
+                eprintln!("poses there in {:.1?}", t.elapsed());
+                let (clips, points) = (&index.clips, &index.points);
+                let info = json!({ "clips": clips, "points": points, "moments": index.clip.len() });
+                json!({ "info": info, "id": self.keep(index.bytes()) })
+            }
             "face_motion" => {
                 let head: String = arg(args, "geometry")?;
                 let clip: String = arg(args, "clip")?;
