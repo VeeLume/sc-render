@@ -17,7 +17,7 @@ export interface Reach {
 	/** Where the straight fingers point, and where the palm faces. */
 	fingers?: Vec3;
 	palm?: Vec3;
-	/** How far the fingers are closed: 0 straight, 1 a fist; one for all or thumb, index, middle, ring, little. */
+	/** How far the fingers are closed, whatever the motion has them do: 0 a flat hand, 1 a fist; one for all or thumb, index, middle, ring, little. */
 	grip?: number | [number, number, number, number, number];
 }
 
@@ -47,10 +47,15 @@ export interface Pose {
 	right?: Reach;
 }
 
-const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'] as const;
-/** How far each joint of a closed finger bends, from the hand outwards. */
-const FIST = [80, 95, 60];
-const THUMB = [20, 35, 45];
+const FINGERS = ['index', 'middle', 'ring', 'pinky'] as const;
+/** How far each part of a finger is bent from the flat hand to the palm side in a fist, from the hand outwards: as far as in the tightest of the game's animations. */
+const FIST = [85, 172, 240];
+/** Where each part of the thumb points in a flat hand and in a fist, there too: along the fingers, out of the palm, to the index finger's side. */
+const THUMB: [Vec3, Vec3][] = [
+	[[0.68, 0.32, 0.66], [0.56, 0.68, 0.48]],
+	[[0.82, 0.38, 0.43], [0.69, 0.7, -0.16]],
+	[[0.88, 0.39, 0.27], [0.54, 0.23, -0.81]]
+];
 
 /** Degrees the jaw opens at most. */
 const OPEN = 20;
@@ -165,7 +170,7 @@ export function poseEdit(pose: Pose, face: Rest = new Map()): PoseEdit {
 			const axes = () => {
 				const along = at(joint('middle', 1)).sub(at(hand)).normalize();
 				const across = at(joint('index', 1)).sub(at(joint('pinky', 1)));
-				const palm = (side === 'right' ? along.clone().cross(across) : across.clone().cross(along)).normalize();
+				const palm = (side === 'right' ? across.clone().cross(along) : along.clone().cross(across)).normalize();
 				return { along, palm };
 			};
 			if (r.fingers) turn(hand, between(axes().along, v(r.fingers)));
@@ -176,15 +181,32 @@ export function poseEdit(pose: Pose, face: Rest = new Map()): PoseEdit {
 				turn(hand, new THREE.Quaternion().setFromAxisAngle(along, by));
 			}
 			if (r.grip !== undefined) {
-				const grip = typeof r.grip === 'number' ? FINGERS.map(() => r.grip as number) : r.grip;
+				const [thumb, ...fingers] = typeof r.grip === 'number' ? [r.grip, r.grip, r.grip, r.grip, r.grip] : r.grip;
+				const { along, palm } = axes();
+				const hinge = along.clone().cross(palm);
+				/** Where the part of a finger behind a joint points; the last one ends in no bone, but lies in its own as the one before does. */
+				const part = (finger: string, i: number) => {
+					const from = joint(finger, Math.min(i, 2));
+					const way = at(joint(finger, Math.min(i, 2) + 1)).sub(at(from)).normalize();
+					return i < 3 ? way : way.transformDirection(matrix(from).clone().invert()).transformDirection(matrix(joint(finger, 3)));
+				};
+				const has = (finger: string) => [1, 2, 3].every((i) => bones.has(joint(finger, i)));
 				FINGERS.forEach((finger, f) => {
-					for (let i = 1; i <= 3; i++) {
-						if (!bones.has(joint(finger, i))) continue;
-						const { along, palm } = axes();
-						const hinge = along.cross(palm).normalize();
-						turn(joint(finger, i), new THREE.Quaternion().setFromAxisAngle(hinge, (finger === 'thumb' ? THUMB : FIST)[i - 1] * grip[f] * DEG));
-					}
+					if (!has(finger)) return;
+					FIST.forEach((bent, i) => {
+						const way = part(finger, i + 1);
+						const is = Math.atan2(way.dot(palm), way.dot(along));
+						turn(joint(finger, i + 1), new THREE.Quaternion().setFromAxisAngle(hinge, bent * fingers[f] * DEG - is));
+					});
 				});
+				if (has('thumb')) {
+					const side = hinge.clone().multiplyScalar(Math.sign(hinge.dot(at(joint('index', 1)).sub(at(joint('pinky', 1))))));
+					THUMB.forEach(([open, closed], i) => {
+						const [a, p, s] = v(open).lerp(v(closed), thumb);
+						const wanted = along.clone().multiplyScalar(a).addScaledVector(palm, p).addScaledVector(side, s);
+						turn(joint('thumb', i + 1), between(part('thumb', i + 1), wanted));
+					});
+				}
 			}
 		};
 		if (pose.left) reach('left', pose.left);
